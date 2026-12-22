@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeDayTimeline,
+  computeInsights,
+  computeMergedDurationSec,
+  computeStatistics,
+  matchRuleForApp,
+  searchActivities,
+} from '../src/services/analyticsEngine';
+import {
+  buildDeviceDayBundle,
+  dayBundleFilename,
+  mergeDayBundleInMemory,
+  parseDayBundleFilename,
+  parsePairingInput,
+} from '../src/services/syncProtocol';
+import { createSyntheticDemoData } from '../src/services/nativeBridge';
+import { formatDateStr, shiftDateStr } from '../src/lib/format';
+
+describe('ChronoLens Mobile Analytics & Sync Engine', () => {
+  const demo = createSyntheticDemoData('android-test01');
+  const today = formatDateStr(new Date());
+
+  it('computes merged union duration without double-counting simultaneous PC + Android activity', () => {
+    const t0 = 1_700_000_000_000;
+    const sec = computeMergedDurationSec([
+      { startTs: t0, endTs: t0 + 3600_000 }, // 60 min on PC
+      { startTs: t0 + 1800_000, endTs: t0 + 4200_000 }, // overlapping 40 min on Android (only +10 min union)
+    ]);
+    expect(sec).toBe(4200); // 70 min total, not 100 min!
+  });
+
+  it('filters Today timeline accurately by All, PC, and Android and sorts hourly bars dominant-on-top', () => {
+    const allDay = computeDayTimeline(today, demo.activities, demo.tags, 'all', demo.devices, 'tag');
+    const pcDay = computeDayTimeline(today, demo.activities, demo.tags, 'pc', demo.devices, 'tag');
+    const mobDay = computeDayTimeline(today, demo.activities, demo.tags, 'android', demo.devices, 'tag');
+
+    expect(allDay.totalActiveSec).toBeGreaterThan(pcDay.totalActiveSec);
+    expect(pcDay.totalActiveSec).toBeGreaterThan(0);
+    expect(mobDay.totalActiveSec).toBeGreaterThan(0);
+    expect(allDay.pcActiveSec).toBe(pcDay.totalActiveSec);
+    expect(allDay.mobileActiveSec).toBe(mobDay.totalActiveSec);
+
+    // Every hourly bucket's segments MUST be sorted descending (dominant on top!)
+    for (const bucket of allDay.hourlyBuckets) {
+      for (let i = 1; i < bucket.segments.length; i++) {
+        expect(bucket.segments[i - 1].minutes).toBeGreaterThanOrEqual(bucket.segments[i].minutes);
+      }
+    }
+  });
+
+  it('computes desktop-parity Statistics across 7d/30d for both Tags and Apps', () => {
+    const fromDate = shiftDateStr(today, -6);
+    const tagStats = computeStatistics(
+      { fromDate, toDate: today, groupBy: 'day', source: 'tag' },
+      demo.activities,
+      demo.tags,
+      'all',
+      demo.devices
+    );
+    const appStats = computeStatistics(
+      { fromDate, toDate: today, groupBy: 'day', source: 'app' },
+      demo.activities,
+      demo.tags,
+      'android',
+      demo.devices
+    );
+
+    expect(tagStats.buckets.length).toBe(7);
+    expect(tagStats.series.length).toBeGreaterThan(2);
+    expect(appStats.series.some((s) => s.tagName === 'Telegram')).toBe(true);
+    expect(appStats.series.some((s) => s.tagName === 'VS Code')).toBe(false);
+  });
+
+  it('computes Insights with selectable period averages and dominant-on-top 24h profile', () => {
+    const ins = computeInsights(30, 'tag', demo.activities, demo.tags, 'all', demo.devices);
+    expect(ins.avgDailyActiveHours).toBeGreaterThan(4);
+    expect(ins.avgDeepWorkHours).toBeGreaterThan(2);
+    expect(ins.peakFocusHour).not.toBeNull();
+    expect(ins.hourlyProfile).toHaveLength(24);
+
+    for (const slot of ins.hourlyProfile) {
+      if (slot.breakdown.length > 0) {
+        expect(slot.dominantTag).toBe(slot.breakdown[0].tagName);
+      }
+      for (let i = 1; i < slot.breakdown.length; i++) {
+        expect(slot.breakdown[i - 1].avgMinutes).toBeGreaterThanOrEqual(
+          slot.breakdown[i].avgMinutes
+        );
+      }
+    }
+  });
+
+  it('exports & merges DeviceDayBundle idempotently without duplicating or touching other devices', () => {
+    const filename = dayBundleFilename('pc-local', today);
+    expect(parseDayBundleFilename(filename)).toEqual({ deviceId: 'pc-local', date: today });
+
+    const pcBundle = buildDeviceDayBundle(
+      'pc-local',
+      'Windows PC',
+      'windows',
+      today,
+      demo.activities,
+      demo.tags
+    );
+    expect(pcBundle.activities.length).toBeGreaterThan(0);
+
+    // Import into Android-only activity list twice -> count must remain identical!
+    const androidOnly = demo.activities.filter((a) => a.deviceId === 'android-test01');
+    const first = mergeDayBundleInMemory(androidOnly, pcBundle, demo.tags);
+    const second = mergeDayBundleInMemory(first.merged, pcBundle, demo.tags);
+
+    expect(first.merged.length).toBe(androidOnly.length + pcBundle.activities.length);
+    expect(second.merged.length).toBe(first.merged.length);
+  });
+
+  it('parses LAN pairing URIs and matches Cyrillic/Latin search + auto-tag rules', () => {
+    const parsed = parsePairingInput(
+      'chronolens://pair?url=http%3A%2F%2F192.168.1.42%3A43821&token=abc123&name=MyPC'
+    );
+    expect(parsed?.hostUrl).toBe('http://192.168.1.42:43821');
+    expect(parsed?.pairToken).toBe('abc123');
+    expect(parsed?.pcName).toBe('MyPC');
+
+    const searchRes = searchActivities(
+      { query: 'обед', tracks: ['tag'] },
+      demo.activities,
+      'all',
+      demo.devices
+    );
+    expect(searchRes.total).toBeGreaterThan(0);
+
+    const tgApp = demo.activities.find((a) => a.track === 'app' && a.name === 'Telegram')!;
+    const rule = matchRuleForApp(tgApp, demo.rules);
+    expect(rule?.tagName).toBe('Communication');
+  });
+});
