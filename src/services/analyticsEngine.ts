@@ -389,6 +389,8 @@ export function computeStatistics(
   );
 
   // Fallback to apps if user selected 'tag' but has 0 tag blocks in range
+  const effectiveSource: AnalyticsSource =
+    relevant.length > 0 || track === 'app' ? query.source : 'app';
   const effectiveItems = (
     relevant.length > 0 || track === 'app'
       ? relevant
@@ -461,6 +463,7 @@ export function computeStatistics(
     fromDate: query.fromDate,
     toDate: query.toDate,
     groupBy: query.groupBy,
+    effectiveSource,
     buckets,
     bucketLabels,
     totalTaggedHours,
@@ -690,6 +693,7 @@ export function computeInsights(
   return {
     rangeDays,
     source,
+    effectiveSource,
     fromDate,
     toDate,
     totalActiveHours,

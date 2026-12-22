@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { motion } from 'framer-motion';
 import {
@@ -58,7 +58,10 @@ import {
   shouldAutoCheckUpdates,
 } from './services/updateService';
 
-function computeStatsRange(preset: StatsPresetId): {
+function computeStatsRange(
+  preset: StatsPresetId,
+  activities: ActivityInterval[]
+): {
   fromDate: string;
   toDate: string;
   groupBy: StatsGroupBy;
@@ -73,8 +76,15 @@ function computeStatsRange(preset: StatsPresetId): {
       return { fromDate: shiftDateStr(today, -89), toDate: today, groupBy: 'week' };
     case '1y':
       return { fromDate: shiftDateStr(today, -364), toDate: today, groupBy: 'month' };
-    case 'all':
-      return { fromDate: shiftDateStr(today, -720), toDate: today, groupBy: 'month' };
+    case 'all': {
+      let minTs = Infinity;
+      for (const a of activities) {
+        if (a.startTs > 0 && a.startTs < minTs) minTs = a.startTs;
+      }
+      const fromDate =
+        Number.isFinite(minTs) ? formatDateStr(new Date(minTs)) : shiftDateStr(today, -364);
+      return { fromDate, toDate: today, groupBy: 'month' };
+    }
   }
 }
 
@@ -98,7 +108,9 @@ export default function App() {
   const [permission, setPermission] = useState<UsagePermissionStatus | null>(null);
 
   const [syncing, setSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<string | null>(null);
   const [lastSyncResult, setLastSyncResult] = useState<SyncResult | null>(null);
+  const autoSyncInFlightRef = useRef(false);
 
   const [aiRunning, setAiRunning] = useState(false);
   const [aiMessage, setAiMessage] = useState<string | null>(null);
@@ -150,7 +162,61 @@ export default function App() {
     setTags(store.tags);
     setRules(store.rules);
     setDevices(store.devices);
+    return { settings: effectiveSettings, store };
   }, []);
+
+  const runBackgroundSyncIfDue = useCallback(
+    async (
+      curSettings: MobileSettings,
+      store: {
+        activities: ActivityInterval[];
+        tags: TagDefinition[];
+        rules: TagRule[];
+      }
+    ) => {
+      if (autoSyncInFlightRef.current) return;
+      if (!curSettings.googleDrive.connected || !curSettings.googleDrive.autoSyncEnabled) return;
+      const lastMs = curSettings.googleDrive.lastSyncAt
+        ? new Date(curSettings.googleDrive.lastSyncAt).getTime()
+        : 0;
+      if (Date.now() - lastMs < 10 * 60_000) return;
+
+      autoSyncInFlightRef.current = true;
+      setSyncing(true);
+      try {
+        const res = await syncWithGoogleDrive({
+          settings: curSettings,
+          activities: store.activities,
+          tags: store.tags,
+          rules: store.rules,
+          onImportBundle: (b) => chronoBridge.importDeviceDayBundle(curSettings.deviceId, b),
+          onImportArchive: (a) => chronoBridge.importDeviceArchiveBundle(curSettings.deviceId, a),
+          onImportTagsRules: (tr) => chronoBridge.importTagsRules(curSettings.deviceId, tr),
+          onProgress: (p) => setSyncProgress(p),
+        });
+        setLastSyncResult(res);
+        if (res.ok) {
+          const updated: MobileSettings = {
+            ...curSettings,
+            googleDrive: {
+              ...curSettings.googleDrive,
+              lastSyncAt: res.syncedAt,
+              lastError: null,
+            },
+          };
+          updateSettings(updated);
+          if (res.downloadedDays > 0 || (res.downloadedArchives ?? 0) > 0) {
+            await refreshData(updated);
+          }
+        }
+      } finally {
+        setSyncing(false);
+        setSyncProgress(null);
+        autoSyncInFlightRef.current = false;
+      }
+    },
+    [refreshData, updateSettings]
+  );
 
   const handleCheckUpdates = useCallback(async (openIfAvailable = false) => {
     setCheckingUpdate(true);
@@ -166,7 +232,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refreshData(settings);
+    refreshData(settings).then(({ settings: eff, store }) => {
+      void runBackgroundSyncIfDue(eff, store);
+    });
     if (shouldAutoCheckUpdates()) {
       void handleCheckUpdates(false);
     }
@@ -175,7 +243,9 @@ export default function App() {
     if (isNativeAndroid()) {
       CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) {
-          refreshData(loadSettings());
+          refreshData(loadSettings()).then(({ settings: eff, store }) => {
+            void runBackgroundSyncIfDue(eff, store);
+          });
           if (shouldAutoCheckUpdates()) {
             void handleCheckUpdates(false);
           }
@@ -211,7 +281,7 @@ export default function App() {
   );
 
   const statsData = useMemo(() => {
-    const range = computeStatsRange(statsPreset);
+    const range = computeStatsRange(statsPreset, activities);
     return computeStatistics(
       { ...range, source: statsSource },
       activities,
@@ -221,60 +291,93 @@ export default function App() {
     );
   }, [statsPreset, statsSource, activities, tags, deviceFilter, devices]);
 
+  const effectiveInsightsRange = useMemo(() => {
+    if (insightsRange < 2000) return insightsRange;
+    let minTs = Infinity;
+    for (const a of activities) {
+      if (a.startTs > 0 && a.startTs < minTs) minTs = a.startTs;
+    }
+    if (!Number.isFinite(minTs)) return 365;
+    return Math.max(30, Math.ceil((Date.now() - minTs) / 86_400_000) + 1);
+  }, [insightsRange, activities]);
+
   const insightsData = useMemo(
     () =>
       computeInsights(
-        insightsRange,
+        effectiveInsightsRange,
         insightsSource,
         activities,
         tags,
         deviceFilter,
         devices
       ),
-    [insightsRange, insightsSource, activities, tags, deviceFilter, devices]
+    [effectiveInsightsRange, insightsSource, activities, tags, deviceFilter, devices]
   );
 
   // Sync handlers
   const handleSyncDrive = async () => {
     setSyncing(true);
+    setSyncProgress('Подготовка...');
     try {
+      const { settings: eff, store } = await refreshData(settings);
       const res = await syncWithGoogleDrive({
-        settings,
-        activities,
-        tags,
-        rules,
-        onImportBundle: (b) => chronoBridge.importDeviceDayBundle(settings.deviceId, b),
-        onImportTagsRules: (tr) => chronoBridge.importTagsRules(settings.deviceId, tr),
+        settings: eff,
+        activities: store.activities,
+        tags: store.tags,
+        rules: store.rules,
+        onImportBundle: (b) => chronoBridge.importDeviceDayBundle(eff.deviceId, b),
+        onImportArchive: (a) => chronoBridge.importDeviceArchiveBundle(eff.deviceId, a),
+        onImportTagsRules: (tr) => chronoBridge.importTagsRules(eff.deviceId, tr),
+        onProgress: (p) => setSyncProgress(p),
       });
       setLastSyncResult(res);
       if (res.ok) {
-        updateSettings({
-          ...settings,
+        const updated: MobileSettings = {
+          ...eff,
           googleDrive: {
-            ...settings.googleDrive,
+            ...eff.googleDrive,
             lastSyncAt: res.syncedAt,
             lastError: null,
           },
-        });
-        await refreshData(settings);
+        };
+        updateSettings(updated);
+        await refreshData(updated);
       }
     } finally {
       setSyncing(false);
+      setSyncProgress(null);
     }
   };
 
-  const handleSignInDrive = async () => {
+  const handleSignInDrive = async (forceBuiltin = false) => {
     setSyncing(true);
+    setSyncProgress('Авторизация Google...');
     try {
-      const r = await signInGoogleDrive(
-        settings.googleDrive.clientId,
-        settings.googleDrive.clientSecret
-      );
-      if (r.ok) {
-        const next: MobileSettings = {
+      let baseSettings = settings;
+      if (forceBuiltin) {
+        await signOutGoogleDrive();
+        baseSettings = {
           ...settings,
           googleDrive: {
             ...settings.googleDrive,
+            connected: false,
+            email: null,
+            clientId: '',
+            clientSecret: '',
+            lastError: null,
+          },
+        };
+        updateSettings(baseSettings);
+      }
+      const r = await signInGoogleDrive(
+        baseSettings.googleDrive.clientId,
+        baseSettings.googleDrive.clientSecret
+      );
+      if (r.ok) {
+        const next: MobileSettings = {
+          ...baseSettings,
+          googleDrive: {
+            ...baseSettings.googleDrive,
             connected: true,
             email: r.email ?? null,
             lastError: null,
@@ -282,22 +385,26 @@ export default function App() {
         };
         updateSettings(next);
         setLastSyncResult(null);
-        // Immediately run first sync so user sees PC/Android data right away
+        // Immediately run first full sync so user sees PC/Android data right away
+        const { store } = await refreshData(next);
         const syncRes = await syncWithGoogleDrive({
           settings: next,
-          activities,
-          tags,
-          rules,
+          activities: store.activities,
+          tags: store.tags,
+          rules: store.rules,
           onImportBundle: (b) => chronoBridge.importDeviceDayBundle(next.deviceId, b),
+          onImportArchive: (a) => chronoBridge.importDeviceArchiveBundle(next.deviceId, a),
           onImportTagsRules: (tr) => chronoBridge.importTagsRules(next.deviceId, tr),
+          onProgress: (p) => setSyncProgress(p),
         });
         setLastSyncResult(syncRes);
         if (syncRes.ok) {
-          updateSettings({
+          const synced: MobileSettings = {
             ...next,
             googleDrive: { ...next.googleDrive, lastSyncAt: syncRes.syncedAt, lastError: null },
-          });
-          await refreshData(next);
+          };
+          updateSettings(synced);
+          await refreshData(synced);
         }
       } else {
         setLastSyncResult({
@@ -312,6 +419,7 @@ export default function App() {
       }
     } finally {
       setSyncing(false);
+      setSyncProgress(null);
     }
   };
 
@@ -408,9 +516,11 @@ export default function App() {
                 <SyncSetupView
                   settings={settings}
                   syncing={syncing}
+                  syncProgress={syncProgress}
                   lastSyncResult={lastSyncResult}
                   onUpdateSettings={updateSettings}
-                  onSignInGoogleDrive={handleSignInDrive}
+                  onSignInGoogleDrive={() => void handleSignInDrive(false)}
+                  onSwitchToBuiltinDrive={() => void handleSignInDrive(true)}
                   onDisconnectGoogleDrive={() => {
                     void signOutGoogleDrive();
                     updateSettings({

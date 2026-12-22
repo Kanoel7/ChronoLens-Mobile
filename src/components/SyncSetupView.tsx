@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -12,14 +13,16 @@ import {
 import { MobileSettings, SyncResult } from '../types/chronolens';
 import { formatRelativeSync } from '../lib/format';
 import { hapticTap } from '../services/nativeBridge';
-import { parseGoogleCredentialsJson } from '../services/googleDriveSync';
+import { getGoogleAuthMode, parseGoogleCredentialsJson } from '../services/googleDriveSync';
 
 interface SyncSetupViewProps {
   settings: MobileSettings;
   syncing: boolean;
+  syncProgress?: string | null;
   lastSyncResult: SyncResult | null;
   onUpdateSettings: (next: MobileSettings) => void;
   onSignInGoogleDrive: () => void;
+  onSwitchToBuiltinDrive?: () => void;
   onDisconnectGoogleDrive: () => void;
   onSyncGoogleDrive: () => void;
 }
@@ -27,9 +30,11 @@ interface SyncSetupViewProps {
 export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
   settings,
   syncing,
+  syncProgress,
   lastSyncResult,
   onUpdateSettings,
   onSignInGoogleDrive,
+  onSwitchToBuiltinDrive,
   onDisconnectGoogleDrive,
   onSyncGoogleDrive,
 }) => {
@@ -37,6 +42,16 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
   const [jsonHint, setJsonHint] = useState<string | null>(null);
 
   const usingCustomKey = Boolean(settings.googleDrive.clientId.trim());
+  const authMode = getGoogleAuthMode(settings.googleDrive.clientId);
+
+  const formatResultText = (r: SyncResult): string => {
+    const up = `${r.uploadedDays} дн${r.uploadedArchives ? ` + ${r.uploadedArchives} арх` : ''}`;
+    const dn = `${r.downloadedDays} дн${r.downloadedArchives ? ` + ${r.downloadedArchives} арх` : ''}`;
+    const extras: string[] = [];
+    if (r.skippedFiles) extras.push(`без изменений: ${r.skippedFiles}`);
+    if (r.failedFiles) extras.push(`повторить: ${r.failedFiles}`);
+    return `Готово! Отправлено: ${up}, получено: ${dn} (${r.importedIntervals} записей)${extras.length ? ` · ${extras.join(', ')}` : ''}.`;
+  };
 
   const handleClientIdChange = (val: string) => {
     const parsed = parseGoogleCredentialsJson(val);
@@ -71,7 +86,7 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
           }`}
         >
           {lastSyncResult.ok
-            ? `Готово! Отправлено дней: ${lastSyncResult.uploadedDays}, получено дней: ${lastSyncResult.downloadedDays} (${lastSyncResult.importedIntervals} записей).`
+            ? formatResultText(lastSyncResult)
             : `Ошибка: ${lastSyncResult.error}`}
         </div>
       )}
@@ -107,9 +122,36 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
                 Папка <span className="font-mono text-white">ChronoLens/</span>
               </span>
               <span className="text-zinc-400">
-                {formatRelativeSync(settings.googleDrive.lastSyncAt)}
+                {syncing && syncProgress
+                  ? syncProgress
+                  : formatRelativeSync(settings.googleDrive.lastSyncAt)}
               </span>
             </div>
+
+            {authMode === 'custom-byok' && (
+              <div className="rounded-xl bg-amber-500/12 border border-amber-400/35 p-3 text-xs text-amber-100 flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    Подключено через старый/свой OAuth-ключ. Чтобы ПК и телефон точно видели одну
+                    папку Google Диска, переключи оба устройства на встроенный вход ChronoLens.
+                  </span>
+                </div>
+                {onSwitchToBuiltinDrive && (
+                  <button
+                    disabled={syncing}
+                    onClick={() => {
+                      hapticTap('medium');
+                      onSwitchToBuiltinDrive();
+                    }}
+                    className="w-full py-2 rounded-lg bg-amber-400/25 border border-amber-300/40 text-amber-50 font-semibold text-xs active:scale-[0.98] disabled:opacity-50"
+                  >
+                    Переключить на встроенный вход
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center gap-2">
               <button
                 disabled={syncing}
@@ -120,7 +162,7 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
                 className="flex-1 py-3 rounded-xl bg-indigo-500 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                {syncing ? 'Синхронизация...' : 'Синхронизировать сейчас'}
+                {syncing ? syncProgress || 'Синхронизация...' : 'Синхронизировать сейчас'}
               </button>
               <button
                 onClick={() => {

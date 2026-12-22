@@ -1,16 +1,19 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   ActivityInterval,
+  DeviceArchiveBundle,
   DeviceDayBundle,
   DeviceInfo,
+  DevicePlatform,
   MobileSettings,
   TagDefinition,
   TagRule,
   TagsRulesBundle,
+  TimelineTrack,
   UsagePermissionStatus,
 } from '../types/chronolens';
 import { DEFAULT_TAG_PRESETS, formatDateStr, hashColor, shiftDateStr } from '../lib/format';
-import { mergeDayBundleInMemory } from './syncProtocol';
+import { mergeArchiveBundleInMemory, mergeDayBundleInMemory } from './syncProtocol';
 import { mergeImportedCorrections } from './aiService';
 
 // ---- Native Capacitor Plugin Contracts ----
@@ -30,6 +33,34 @@ interface ChronoUsageNative {
 }
 
 interface ChronoDbNative {
+  loadMeta(): Promise<{
+    tags: TagDefinition[];
+    rules: TagRule[];
+    devices: DeviceInfo[];
+    totalActivities: number;
+  }>;
+  loadActivitiesChunk(opts: { offset: number; limit: number }): Promise<{
+    dict: string[];
+    rows: Array<
+      [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        string | null,
+        number | null,
+        number | null,
+        number | null,
+        number,
+        number | null,
+        number
+      ]
+    >;
+    hasMore: boolean;
+  }>;
   loadAllData(): Promise<{
     activities: ActivityInterval[];
     tags: TagDefinition[];
@@ -38,6 +69,7 @@ interface ChronoDbNative {
   }>;
   upsertActivities(opts: { intervals: Array<Omit<ActivityInterval, 'id'>> }): Promise<{ inserted: number }>;
   importDeviceDayBundle(opts: { bundleJson: string }): Promise<{ imported: number }>;
+  importDeviceArchiveBundle(opts: { bundleJson: string }): Promise<{ imported: number }>;
   createTagBlock(opts: { block: Omit<ActivityInterval, 'id'> }): Promise<{ id: number }>;
   updateTagBlock(opts: { block: ActivityInterval }): Promise<void>;
   deleteActivity(opts: { id: number }): Promise<void>;
@@ -432,14 +464,46 @@ export const chronoBridge = {
 
   async loadAll(deviceId: string): Promise<WebStoreState> {
     if (isNativeAndroid()) {
-      const data = await ChronoDb.loadAllData();
-      if (data.tags.length === 0) {
+      let meta = await ChronoDb.loadMeta();
+      if (meta.tags.length === 0) {
         for (const p of DEFAULT_TAG_PRESETS) {
           await ChronoDb.saveTag({ tag: { name: p.name, color: p.color } });
         }
-        return ChronoDb.loadAllData();
+        meta = await ChronoDb.loadMeta();
       }
-      return data;
+      const activities: ActivityInterval[] = [];
+      const PAGE_SIZE = 8000;
+      let offset = 0;
+      while (true) {
+        const chunk = await ChronoDb.loadActivitiesChunk({ offset, limit: PAGE_SIZE });
+        const dict = chunk.dict || [];
+        for (const row of chunk.rows || []) {
+          activities.push({
+            id: row[0],
+            deviceId: dict[row[1]] || 'pc-local',
+            devicePlatform: (dict[row[2]] || 'windows') as DevicePlatform,
+            track: (dict[row[3]] || 'app') as TimelineTrack,
+            startTs: row[4],
+            endTs: row[5],
+            name: dict[row[6]] || 'Unknown',
+            detail: row[7],
+            processName: row[8] !== null ? dict[row[8]] ?? null : null,
+            color: row[9] !== null ? dict[row[9]] ?? null : null,
+            tagId: row[10],
+            source: (dict[row[11]] || 'tracker') as ActivityInterval['source'],
+            aiConfidence: row[12],
+            isAiUnreviewed: Boolean(row[13]),
+          });
+        }
+        if (!chunk.hasMore || (chunk.rows?.length ?? 0) < PAGE_SIZE) break;
+        offset += chunk.rows.length;
+      }
+      return {
+        activities,
+        tags: meta.tags,
+        rules: meta.rules,
+        devices: meta.devices,
+      };
     }
     return loadWebStore(deviceId);
   },
@@ -602,6 +666,21 @@ export const chronoBridge = {
     }
     const store = loadWebStore(deviceId);
     const res = mergeDayBundleInMemory(store.activities, bundle, store.tags);
+    store.activities = res.merged;
+    const idx = store.devices.findIndex((d) => d.id === res.device.id);
+    if (idx >= 0) store.devices[idx] = res.device;
+    else store.devices.push(res.device);
+    saveWebStore(store);
+    return res.importedCount;
+  },
+
+  async importDeviceArchiveBundle(deviceId: string, bundle: DeviceArchiveBundle): Promise<number> {
+    if (isNativeAndroid()) {
+      const r = await ChronoDb.importDeviceArchiveBundle({ bundleJson: JSON.stringify(bundle) });
+      return r.imported;
+    }
+    const store = loadWebStore(deviceId);
+    const res = mergeArchiveBundleInMemory(store.activities, bundle, store.tags);
     store.activities = res.merged;
     const idx = store.devices.findIndex((d) => d.id === res.device.id);
     if (idx >= 0) store.devices[idx] = res.device;

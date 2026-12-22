@@ -10,9 +10,14 @@ import {
   searchActivities,
 } from '../src/services/analyticsEngine';
 import {
+  archiveBundleFilename,
   buildDeviceDayBundle,
+  buildDeviceYearlyArchives,
   dayBundleFilename,
+  getActiveDatesForDevice,
+  mergeArchiveBundleInMemory,
   mergeDayBundleInMemory,
+  parseArchiveBundleFilename,
   parseDayBundleFilename,
 } from '../src/services/syncProtocol';
 import { parseGoogleCredentialsJson } from '../src/services/googleDriveSync';
@@ -224,5 +229,101 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
     const ins = computeInsights(30, 'tag', demo.activities, demo.tags, 'all', demo.devices);
     expect(ins.avgDeepWorkPct).toBeGreaterThan(30);
     expect(ins.avgDeepWorkPct).toBeLessThanOrEqual(100);
+  });
+
+  it('orders active sync dates newest-first and round-trips multi-year PC archives idempotently', () => {
+    const dates = getActiveDatesForDevice(demo.activities, 'android-test01', 30);
+    expect(dates.length).toBe(14);
+    expect(dates[0]).toBe(today); // MUST be newest first!
+    expect(dates[0] > dates[dates.length - 1]).toBe(true);
+
+    const archName = archiveBundleFilename('pc-local', '2024');
+    expect(parseArchiveBundleFilename(archName)).toEqual({ deviceId: 'pc-local', year: '2024' });
+
+    const y2024Start = new Date(2024, 5, 10, 14, 0, 0, 0).getTime();
+    const y2024From = new Date(2024, 0, 1, 0, 0, 0, 0).getTime();
+    const y2024To = new Date(2025, 0, 1, 0, 0, 0, 0).getTime();
+    const pcArchive = {
+      version: 2 as const,
+      kind: 'archive' as const,
+      deviceId: 'pc-local',
+      deviceName: 'Windows PC',
+      platform: 'windows' as const,
+      year: '2024',
+      fromDate: '2024-01-01',
+      toDate: '2024-12-31',
+      fromTs: y2024From,
+      toTs: y2024To,
+      exportedAt: new Date().toISOString(),
+      rows: [
+        [1, y2024Start, y2024Start + 3_600_000, 'Blender', '#fb923c', null, 0] as [
+          number,
+          number,
+          number,
+          string,
+          string | null,
+          string | null,
+          number
+        ],
+        [2, y2024Start, y2024Start + 3_600_000, 'Unreal Engine 5', '#60a5fa', 'Unreal Engine 5', 2] as [
+          number,
+          number,
+          number,
+          string,
+          string | null,
+          string | null,
+          number
+        ],
+      ],
+    };
+
+    // Importing twice must remain 100% idempotent and preserve existing recent days
+    const r1 = mergeArchiveBundleInMemory(demo.activities, pcArchive, demo.tags);
+    const r2 = mergeArchiveBundleInMemory(r1.merged, pcArchive, demo.tags);
+    expect(r1.importedCount).toBe(2);
+    expect(r2.merged.length).toBe(r1.merged.length);
+
+    // Multi-year statistics must include the imported 2024 PC archive!
+    const stats = computeStatistics(
+      { fromDate: '2024-01-01', toDate: today, groupBy: 'month', source: 'app' },
+      r2.merged,
+      demo.tags,
+      'pc',
+      demo.devices
+    );
+    expect(stats.series.some((s) => s.tagName === 'Blender')).toBe(true);
+
+    // Building yearly archives from activities strictly before cutoffDate works for Android too
+    const cutoff = shiftDateStr(today, -29);
+    const olderAndroid = [
+      ...demo.activities,
+      {
+        id: 999999,
+        deviceId: 'android-test01',
+        devicePlatform: 'android' as const,
+        track: 'app' as const,
+        startTs: y2024Start,
+        endTs: y2024Start + 1800_000,
+        name: 'Telegram',
+        detail: null,
+        processName: 'org.telegram.messenger',
+        color: '#38bdf8',
+        tagId: null,
+        source: 'tracker' as const,
+        aiConfidence: null,
+        isAiUnreviewed: false,
+      },
+    ];
+    const builtArchives = buildDeviceYearlyArchives(
+      'android-test01',
+      'Android Phone',
+      'android',
+      cutoff,
+      olderAndroid,
+      demo.tags
+    );
+    expect(builtArchives).toHaveLength(1);
+    expect(builtArchives[0].year).toBe('2024');
+    expect(builtArchives[0].rows).toHaveLength(1);
   });
 });

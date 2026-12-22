@@ -1,6 +1,8 @@
 import {
   ActivityInterval,
+  DeviceArchiveBundle,
   DeviceDayBundle,
+  DeviceSyncManifest,
   MobileSettings,
   SyncResult,
   TagDefinition,
@@ -16,12 +18,20 @@ import {
   startLoopbackOAuth,
 } from './nativeBridge';
 import {
+  archiveBundleFilename,
   buildDeviceDayBundle,
+  buildDeviceYearlyArchives,
   buildTagsRulesBundle,
+  computePayloadFingerprint,
   dayBundleFilename,
   DRIVE_FOLDER_NAME,
   getActiveDatesForDevice,
+  getRecentCutoffDate,
+  manifestFilename,
+  parseArchiveBundleFilename,
   parseDayBundleFilename,
+  parseManifestFilename,
+  RECENT_DAY_WINDOW,
   TAGS_RULES_FILENAME,
 } from './syncProtocol';
 
@@ -33,6 +43,7 @@ const DRIVE_UPLOAD_URL = 'https://www.googleapis.com/upload/drive/v3/files';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file openid email';
 const OAUTH_PORT = 43825;
 const OAUTH_REDIRECT = `http://127.0.0.1:${OAUTH_PORT}/oauth/google`;
+const SYNC_CONCURRENCY = 4;
 
 // Built-in ChronoLens public OAuth Client ID + stateless Cloudflare Worker token exchange
 // (GOOGLE_CLIENT_SECRET never leaves Cloudflare Secrets; stores zero user data).
@@ -42,6 +53,7 @@ export const BUILTIN_OAUTH_PROXY_URL =
   'https://chronolens-oauth.nhvwjfjbx.workers.dev/oauth/google/token';
 
 const TOKEN_STORAGE_KEY = 'chronolens_gdrive_tokens_v1';
+const IMPORTED_VERSIONS_KEY = 'chronolens_gdrive_imported_v2';
 
 export type GoogleAuthMode = 'native-android' | 'builtin-proxy' | 'custom-byok';
 
@@ -63,6 +75,13 @@ export function loadGoogleTokens(): StoredGoogleTokens | null {
   }
 }
 
+export function getGoogleAuthMode(customClientId = ''): GoogleAuthMode | null {
+  const tokens = loadGoogleTokens();
+  if (!tokens?.accessToken) return null;
+  if (tokens.authMode) return tokens.authMode;
+  return customClientId.trim() ? 'custom-byok' : 'builtin-proxy';
+}
+
 export function saveGoogleTokens(tokens: StoredGoogleTokens | null): void {
   if (!tokens) {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -71,12 +90,31 @@ export function saveGoogleTokens(tokens: StoredGoogleTokens | null): void {
   }
 }
 
+function loadImportedFileVersions(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(IMPORTED_VERSIONS_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function saveImportedFileVersions(map: Record<string, string>): void {
+  localStorage.setItem(IMPORTED_VERSIONS_KEY, JSON.stringify(map));
+}
+
+export function clearImportedFileVersionsCache(): void {
+  localStorage.removeItem(IMPORTED_VERSIONS_KEY);
+}
+
 export async function signOutGoogleDrive(): Promise<void> {
   const existing = loadGoogleTokens();
   if (existing?.authMode === 'native-android' && existing.accessToken) {
     await nativeGoogleDriveClearToken(existing.accessToken);
   }
   saveGoogleTokens(null);
+  clearImportedFileVersionsCache();
 }
 
 function randomBase64Url(bytes = 32): string {
@@ -95,6 +133,55 @@ async function sha256Base64Url(plain: string): Promise<string> {
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function httpWithRetry(
+  opts: {
+    url: string;
+    method: string;
+    headers?: Record<string, string>;
+    body?: string;
+  },
+  attempts = 3
+): Promise<{ status: number; body: string }> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await nativeHttp(opts);
+      if (
+        (res.status >= 200 && res.status < 300) ||
+        (res.status < 500 && res.status !== 429 && res.status !== 408)
+      ) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}: ${res.body.slice(0, 120)}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    if (i < attempts - 1) {
+      await sleep(350 * Math.pow(2, i));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
 }
 
 export function parseGoogleCredentialsJson(raw: string): {
@@ -125,7 +212,7 @@ export function parseGoogleCredentialsJson(raw: string): {
 
 async function fetchGoogleEmail(accessToken: string): Promise<string | null> {
   try {
-    const uRes = await nativeHttp({
+    const uRes = await httpWithRetry({
       url: GOOGLE_USERINFO_URL,
       method: 'GET',
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -158,9 +245,10 @@ export async function signInGoogleDrive(
     const nativeRes = await nativeGoogleDriveAuthorize(true);
     if (nativeRes.ok && nativeRes.accessToken) {
       const email = await fetchGoogleEmail(nativeRes.accessToken);
+      clearImportedFileVersionsCache();
       saveGoogleTokens({
         accessToken: nativeRes.accessToken,
-        expiresAt: Date.now() + 50 * 60_000, // Play Services silently refreshes anytime
+        expiresAt: Date.now() + 50 * 60_000,
         email,
         authMode: 'native-android',
       });
@@ -169,7 +257,6 @@ export async function signInGoogleDrive(
     if (nativeRes.cancelled) {
       return { ok: false, error: nativeRes.error || 'Вход через Google отменён.' };
     }
-    // Otherwise (e.g. GMS error / newly registered SHA-1 propagation), fall through cleanly to built-in OAuth proxy!
   }
 
   // 2. Browser PKCE OAuth (either built-in ChronoLens Worker proxy or user's custom BYOK key)
@@ -219,14 +306,14 @@ export async function signInGoogleDrive(
       if (trimmedCustomSecret) {
         tokenParams.set('client_secret', trimmedCustomSecret);
       }
-      tokenRes = await nativeHttp({
+      tokenRes = await httpWithRetry({
         url: GOOGLE_TOKEN_URL,
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: tokenParams.toString(),
       });
     } else {
-      tokenRes = await nativeHttp({
+      tokenRes = await httpWithRetry({
         url: BUILTIN_OAUTH_PROXY_URL,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -260,6 +347,7 @@ export async function signInGoogleDrive(
     };
 
     const email = await fetchGoogleEmail(tokenJson.access_token);
+    clearImportedFileVersionsCache();
     saveGoogleTokens({
       accessToken: tokenJson.access_token,
       refreshToken: tokenJson.refresh_token,
@@ -281,7 +369,6 @@ async function getValidAccessToken(clientId = '', clientSecret = ''): Promise<st
     return tokens.accessToken;
   }
 
-  // Native Android Google Play Services silent token refresh
   if (tokens.authMode === 'native-android') {
     const refreshed = await nativeGoogleDriveAuthorize(false);
     if (refreshed.ok && refreshed.accessToken) {
@@ -302,7 +389,7 @@ async function getValidAccessToken(clientId = '', clientSecret = ''): Promise<st
 
   let res: { status: number; body: string };
   if (tokens.authMode === 'builtin-proxy' || !clientId.trim()) {
-    res = await nativeHttp({
+    res = await httpWithRetry({
       url: BUILTIN_OAUTH_PROXY_URL,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -320,7 +407,7 @@ async function getValidAccessToken(clientId = '', clientSecret = ''): Promise<st
     if (clientSecret.trim()) {
       refreshParams.set('client_secret', clientSecret.trim());
     }
-    res = await nativeHttp({
+    res = await httpWithRetry({
       url: GOOGLE_TOKEN_URL,
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -346,14 +433,21 @@ interface DriveFileEntry {
   id: string;
   name: string;
   modifiedTime?: string;
+  size?: string;
 }
 
-async function ensureSyncFolder(accessToken: string): Promise<string> {
+/**
+ * Finds ALL non-trashed `ChronoLens` folders oldest-first so PC & Android deterministically
+ * use the same canonical folder and still read files from any historical duplicate folder.
+ */
+async function ensureSyncFolders(
+  accessToken: string
+): Promise<{ primaryId: string; allFolderIds: string[] }> {
   const q = encodeURIComponent(
     `name='${DRIVE_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
   );
-  const res = await nativeHttp({
-    url: `${DRIVE_FILES_URL}?q=${q}&fields=files(id,name)&spaces=drive`,
+  const res = await httpWithRetry({
+    url: `${DRIVE_FILES_URL}?q=${q}&orderBy=createdTime+asc&fields=files(id,name,createdTime)&spaces=drive&pageSize=20`,
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -362,10 +456,11 @@ async function ensureSyncFolder(accessToken: string): Promise<string> {
   }
   const data = JSON.parse(res.body) as { files?: DriveFileEntry[] };
   if (data.files && data.files.length > 0) {
-    return data.files[0].id;
+    const ids = data.files.map((f) => f.id);
+    return { primaryId: ids[0], allFolderIds: ids };
   }
 
-  const createRes = await nativeHttp({
+  const createRes = await httpWithRetry({
     url: DRIVE_FILES_URL,
     method: 'POST',
     headers: {
@@ -381,24 +476,43 @@ async function ensureSyncFolder(accessToken: string): Promise<string> {
     throw new Error(`Drive folder creation failed (${createRes.status})`);
   }
   const created = JSON.parse(createRes.body) as { id: string };
-  return created.id;
+  return { primaryId: created.id, allFolderIds: [created.id] };
 }
 
-async function listFolderFiles(
+async function listAllFolderFiles(
   accessToken: string,
-  folderId: string
+  folderIds: string[]
 ): Promise<DriveFileEntry[]> {
-  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
-  const res = await nativeHttp({
-    url: `${DRIVE_FILES_URL}?q=${q}&fields=files(id,name,modifiedTime)&pageSize=400`,
-    method: 'GET',
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (res.status < 200 || res.status >= 300) {
-    throw new Error(`Drive list failed (${res.status})`);
+  const byName = new Map<string, DriveFileEntry>();
+  for (const folderId of folderIds) {
+    let pageToken: string | undefined;
+    do {
+      const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+      const url =
+        `${DRIVE_FILES_URL}?q=${q}&fields=nextPageToken,files(id,name,modifiedTime,size)&pageSize=1000` +
+        (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '');
+      const res = await httpWithRetry({
+        url,
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`Drive list failed (${res.status})`);
+      }
+      const data = JSON.parse(res.body) as {
+        files?: DriveFileEntry[];
+        nextPageToken?: string;
+      };
+      for (const f of data.files ?? []) {
+        const prev = byName.get(f.name);
+        if (!prev || (f.modifiedTime || '') > (prev.modifiedTime || '')) {
+          byName.set(f.name, f);
+        }
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
   }
-  const data = JSON.parse(res.body) as { files?: DriveFileEntry[] };
-  return data.files ?? [];
+  return Array.from(byName.values());
 }
 
 async function uploadJsonFile(
@@ -410,7 +524,7 @@ async function uploadJsonFile(
 ): Promise<void> {
   const jsonStr = JSON.stringify(payload);
   if (existingId) {
-    const res = await nativeHttp({
+    const res = await httpWithRetry({
       url: `${DRIVE_UPLOAD_URL}/${existingId}?uploadType=media`,
       method: 'PATCH',
       headers: {
@@ -420,7 +534,7 @@ async function uploadJsonFile(
       body: jsonStr,
     });
     if (res.status < 200 || res.status >= 300) {
-      throw new Error(`Drive update ${filename} failed (${res.status})`);
+      throw new Error(`Drive update ${filename} failed (${res.status}): ${res.body.slice(0, 120)}`);
     }
     return;
   }
@@ -440,7 +554,7 @@ async function uploadJsonFile(
     `${jsonStr}\r\n` +
     `--${boundary}--`;
 
-  const res = await nativeHttp({
+  const res = await httpWithRetry({
     url: `${DRIVE_UPLOAD_URL}?uploadType=multipart`,
     method: 'POST',
     headers: {
@@ -450,12 +564,12 @@ async function uploadJsonFile(
     body: multipartBody,
   });
   if (res.status < 200 || res.status >= 300) {
-    throw new Error(`Drive create ${filename} failed (${res.status})`);
+    throw new Error(`Drive create ${filename} failed (${res.status}): ${res.body.slice(0, 120)}`);
   }
 }
 
 async function downloadJsonFile<T>(accessToken: string, fileId: string): Promise<T> {
-  const res = await nativeHttp({
+  const res = await httpWithRetry({
     url: `${DRIVE_FILES_URL}/${fileId}?alt=media`,
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -472,28 +586,45 @@ export async function syncWithGoogleDrive(params: {
   tags: TagDefinition[];
   rules: TagRule[];
   onImportBundle: (bundle: DeviceDayBundle) => Promise<number>;
+  onImportArchive: (archive: DeviceArchiveBundle) => Promise<number>;
   onImportTagsRules: (bundle: TagsRulesBundle) => Promise<void>;
+  onProgress?: (label: string) => void;
 }): Promise<SyncResult> {
   const nowIso = new Date().toISOString();
+  const report = (label: string) => params.onProgress?.(label);
+
   try {
+    report('Подключение к Google Диску...');
     const token = await getValidAccessToken(
       params.settings.googleDrive.clientId,
       params.settings.googleDrive.clientSecret
     );
-    const folderId = await ensureSyncFolder(token);
-    const files = await listFolderFiles(token, folderId);
+    const { primaryId: folderId, allFolderIds } = await ensureSyncFolders(token);
+    const files = await listAllFolderFiles(token, allFolderIds);
     const byName = new Map(files.map((f) => [f.name, f]));
 
-    // 1. Download & merge remote Tags + Rules first
+    let uploadedDays = 0;
+    let uploadedArchives = 0;
+    let downloadedDays = 0;
+    let downloadedArchives = 0;
+    let skippedFiles = 0;
+    let failedFiles = 0;
+    let importedIntervals = 0;
+
+    // 1. Download & merge remote Tags + Rules + AI corrections
+    report('Синхронизация тегов и правил...');
     const remoteTagsFile = byName.get(TAGS_RULES_FILENAME);
     if (remoteTagsFile) {
-      const remoteTags = await downloadJsonFile<TagsRulesBundle>(token, remoteTagsFile.id);
-      if (remoteTags?.version === 1) {
-        await params.onImportTagsRules(remoteTags);
+      try {
+        const remoteTags = await downloadJsonFile<TagsRulesBundle>(token, remoteTagsFile.id);
+        if (remoteTags?.version === 1) {
+          await params.onImportTagsRules(remoteTags);
+        }
+      } catch {
+        failedFiles++;
       }
     }
 
-    // Upload merged tags + rules + AI corrections
     const localTagsBundle = buildTagsRulesBundle(params.tags, params.rules, loadAiCorrections());
     await uploadJsonFile(
       token,
@@ -503,16 +634,48 @@ export async function syncWithGoogleDrive(params: {
       localTagsBundle
     );
 
-    // 2. Upload this Android device's active days (last 30 days)
+    // 2. Load our own previous upload manifest so unchanged days/years are skipped!
+    const myId = params.settings.deviceId;
+    const myManifestName = manifestFilename(myId);
+    const existingManifestFile = byName.get(myManifestName);
+    let prevManifest: DeviceSyncManifest | null = null;
+    if (existingManifestFile) {
+      try {
+        const parsed = await downloadJsonFile<DeviceSyncManifest>(token, existingManifestFile.id);
+        if (parsed?.version === 2 && parsed.files) prevManifest = parsed;
+      } catch {
+        // treat as fresh manifest
+      }
+    }
+
+    const cutoffDate = getRecentCutoffDate(RECENT_DAY_WINDOW);
+    const nextManifest: DeviceSyncManifest = {
+      version: 2,
+      deviceId: myId,
+      deviceName: params.settings.deviceName,
+      platform: 'android',
+      updatedAt: nowIso,
+      recentCutoffDate: cutoffDate,
+      files: {},
+    };
+
+    // 3. Upload this Android device's recent days NEWEST FIRST (today first!)
     const localDates = getActiveDatesForDevice(
       params.activities,
-      params.settings.deviceId,
-      30
+      myId,
+      RECENT_DAY_WINDOW,
+      cutoffDate
     );
-    let uploadedDays = 0;
+    const dayUploadTasks: Array<{
+      fname: string;
+      hash: string;
+      count: number;
+      bundle: DeviceDayBundle;
+    }> = [];
+
     for (const date of localDates) {
       const bundle = buildDeviceDayBundle(
-        params.settings.deviceId,
+        myId,
         params.settings.deviceName,
         'android',
         date,
@@ -520,32 +683,208 @@ export async function syncWithGoogleDrive(params: {
         params.tags
       );
       if (bundle.activities.length === 0) continue;
-      const fname = dayBundleFilename(params.settings.deviceId, date);
-      await uploadJsonFile(token, folderId, fname, byName.get(fname)?.id, bundle);
-      uploadedDays++;
+      const fname = dayBundleFilename(myId, date);
+      const hash = computePayloadFingerprint(bundle.activities);
+      const unchanged =
+        Boolean(byName.get(fname)) && prevManifest?.files?.[fname]?.hash === hash;
+      if (unchanged) {
+        nextManifest.files[fname] = prevManifest!.files[fname];
+        skippedFiles++;
+      } else {
+        dayUploadTasks.push({ fname, hash, count: bundle.activities.length, bundle });
+      }
     }
 
-    // 3. Download all OTHER devices' day bundles (PC Windows, other phones, etc.)
-    let downloadedDays = 0;
-    let importedIntervals = 0;
+    if (dayUploadTasks.length > 0) {
+      report(`Отправка данных Android (${dayUploadTasks.length} дн)...`);
+      await runWithConcurrency(dayUploadTasks, SYNC_CONCURRENCY, async (task) => {
+        try {
+          await uploadJsonFile(token, folderId, task.fname, byName.get(task.fname)?.id, task.bundle);
+          nextManifest.files[task.fname] = {
+            hash: task.hash,
+            count: task.count,
+            updatedAt: nowIso,
+          };
+          uploadedDays++;
+        } catch {
+          failedFiles++;
+        }
+      });
+    }
+
+    // 4. Upload any Android history older than 30 days as yearly archives
+    const localArchives = buildDeviceYearlyArchives(
+      myId,
+      params.settings.deviceName,
+      'android',
+      cutoffDate,
+      params.activities,
+      params.tags
+    );
+    const archUploadTasks: Array<{
+      fname: string;
+      hash: string;
+      count: number;
+      archive: DeviceArchiveBundle;
+    }> = [];
+
+    for (const arch of localArchives) {
+      const fname = archiveBundleFilename(myId, arch.year);
+      const hash = computePayloadFingerprint({
+        fromDate: arch.fromDate,
+        toDate: arch.toDate,
+        rows: arch.rows,
+      });
+      const unchanged =
+        Boolean(byName.get(fname)) && prevManifest?.files?.[fname]?.hash === hash;
+      if (unchanged) {
+        nextManifest.files[fname] = prevManifest!.files[fname];
+        skippedFiles++;
+      } else {
+        archUploadTasks.push({ fname, hash, count: arch.rows.length, archive: arch });
+      }
+    }
+
+    if (archUploadTasks.length > 0) {
+      report(`Отправка архивов Android (${archUploadTasks.length})...`);
+      await runWithConcurrency(archUploadTasks, SYNC_CONCURRENCY, async (task) => {
+        try {
+          await uploadJsonFile(token, folderId, task.fname, byName.get(task.fname)?.id, task.archive);
+          nextManifest.files[task.fname] = {
+            hash: task.hash,
+            count: task.count,
+            updatedAt: nowIso,
+          };
+          uploadedArchives++;
+        } catch {
+          failedFiles++;
+        }
+      });
+    }
+
+    if (uploadedDays > 0 || uploadedArchives > 0 || !existingManifestFile) {
+      try {
+        await uploadJsonFile(
+          token,
+          folderId,
+          myManifestName,
+          existingManifestFile?.id,
+          nextManifest
+        );
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // 5. Inspect remote device manifests (to skip stale day files already folded into yearly archives)
+    const remoteCutoffs = new Map<string, string>();
+    for (const f of files) {
+      const mParsed = parseManifestFilename(f.name);
+      if (!mParsed || mParsed.deviceId === myId) continue;
+      try {
+        const m = await downloadJsonFile<DeviceSyncManifest>(token, f.id);
+        if (m?.version === 2 && m.recentCutoffDate) {
+          remoteCutoffs.set(mParsed.deviceId, m.recentCutoffDate);
+        }
+      } catch {
+        // optional
+      }
+    }
+
+    // 6. Download ALL other devices' day bundles (NEWEST FIRST — today first!) & yearly archives
+    const importedVersions = loadImportedFileVersions();
+    const localDeviceSet = new Set(params.activities.map((a) => a.deviceId));
     const remoteDevices = new Set<string>();
 
+    const remoteDayFiles: Array<{ file: DriveFileEntry; deviceId: string; date: string }> = [];
+    const remoteArchiveFiles: Array<{ file: DriveFileEntry; deviceId: string; year: string }> = [];
+
     for (const f of files) {
-      const parsed = parseDayBundleFilename(f.name);
-      if (!parsed) continue;
-      if (parsed.deviceId === params.settings.deviceId) continue;
-      const bundle = await downloadJsonFile<DeviceDayBundle>(token, f.id);
-      if (bundle?.version !== 1) continue;
-      remoteDevices.add(bundle.deviceId);
-      const count = await params.onImportBundle(bundle);
-      importedIntervals += count;
-      downloadedDays++;
+      const dayParsed = parseDayBundleFilename(f.name);
+      if (dayParsed && dayParsed.deviceId !== myId) {
+        remoteDevices.add(dayParsed.deviceId);
+        // If remote device has yearly archives, skip stale old daily files already inside archives
+        const rCutoff = remoteCutoffs.get(dayParsed.deviceId);
+        if (rCutoff && dayParsed.date < rCutoff) {
+          const hasArchiveForYear = files.some(
+            (af) => af.name === archiveBundleFilename(dayParsed.deviceId, dayParsed.date.slice(0, 4))
+          );
+          if (hasArchiveForYear) continue;
+        }
+        remoteDayFiles.push({ file: f, ...dayParsed });
+        continue;
+      }
+      const archParsed = parseArchiveBundleFilename(f.name);
+      if (archParsed && archParsed.deviceId !== myId) {
+        remoteDevices.add(archParsed.deviceId);
+        remoteArchiveFiles.push({ file: f, ...archParsed });
+      }
     }
+
+    // ALWAYS download NEWEST days first (today -> yesterday -> ...), then newest archives first!
+    remoteDayFiles.sort((a, b) => b.date.localeCompare(a.date));
+    remoteArchiveFiles.sort((a, b) => b.year.localeCompare(a.year));
+
+    let doneDays = 0;
+    const totalDays = remoteDayFiles.length;
+    await runWithConcurrency(remoteDayFiles, SYNC_CONCURRENCY, async ({ file, deviceId }) => {
+      const versionKey = `${file.modifiedTime || ''}:${file.size || ''}`;
+      if (importedVersions[file.name] === versionKey && localDeviceSet.has(deviceId)) {
+        skippedFiles++;
+        doneDays++;
+        return;
+      }
+      try {
+        report(`Загрузка ПК: ${doneDays + 1}/${totalDays} дн...`);
+        const bundle = await downloadJsonFile<DeviceDayBundle>(token, file.id);
+        if (bundle?.version !== 1) return;
+        const count = await params.onImportBundle(bundle);
+        importedIntervals += count;
+        importedVersions[file.name] = versionKey;
+        localDeviceSet.add(deviceId);
+        downloadedDays++;
+      } catch {
+        failedFiles++;
+      } finally {
+        doneDays++;
+      }
+    });
+
+    let doneArch = 0;
+    const totalArch = remoteArchiveFiles.length;
+    await runWithConcurrency(remoteArchiveFiles, 2, async ({ file, deviceId, year }) => {
+      const versionKey = `${file.modifiedTime || ''}:${file.size || ''}`;
+      if (importedVersions[file.name] === versionKey && localDeviceSet.has(deviceId)) {
+        skippedFiles++;
+        doneArch++;
+        return;
+      }
+      try {
+        report(`Архив истории ${year} (${doneArch + 1}/${totalArch})...`);
+        const archive = await downloadJsonFile<DeviceArchiveBundle>(token, file.id);
+        if (archive?.version !== 2 || archive.kind !== 'archive') return;
+        const count = await params.onImportArchive(archive);
+        importedIntervals += count;
+        importedVersions[file.name] = versionKey;
+        localDeviceSet.add(deviceId);
+        downloadedArchives++;
+      } catch {
+        failedFiles++;
+      } finally {
+        doneArch++;
+      }
+    });
+
+    saveImportedFileVersions(importedVersions);
 
     return {
       ok: true,
       uploadedDays,
+      uploadedArchives,
       downloadedDays,
+      downloadedArchives,
+      skippedFiles,
+      failedFiles,
       importedIntervals,
       devicesFound: remoteDevices.size + 1,
       syncedAt: nowIso,
@@ -554,7 +893,11 @@ export async function syncWithGoogleDrive(params: {
     return {
       ok: false,
       uploadedDays: 0,
+      uploadedArchives: 0,
       downloadedDays: 0,
+      downloadedArchives: 0,
+      skippedFiles: 0,
+      failedFiles: 0,
       importedIntervals: 0,
       devicesFound: 1,
       syncedAt: nowIso,

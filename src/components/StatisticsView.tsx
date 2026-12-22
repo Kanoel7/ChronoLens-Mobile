@@ -102,6 +102,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   };
 
   const totalVisibleHours = visibleSeries.reduce((a, s) => a + s.totalHours, 0);
+  const effectiveSource = data.effectiveSource ?? source;
+  const showingAppsFallback = source === 'tag' && effectiveSource === 'app';
 
   return (
     <div className="flex flex-col gap-4 pb-28">
@@ -168,11 +170,12 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         <div className="flex items-start justify-between gap-2 mb-3">
           <div>
             <div className="text-[15px] font-semibold text-zinc-100">
-              {source === 'tag' ? 'Часы по тегам' : 'Часы по приложениям'}
+              {effectiveSource === 'tag' ? 'Часы по тегам' : 'Часы по приложениям'}
             </div>
             <div className="text-xs text-zinc-400 mt-0.5">
-              Всего {formatDurationShort(totalVisibleHours)} ·{' '}
-              {chartMode === 'bars' ? 'сверху — лидер дня' : 'динамика'}
+              {showingAppsFallback
+                ? `Тегов пока нет — показаны приложения (${formatDurationShort(totalVisibleHours)})`
+                : `Всего ${formatDurationShort(totalVisibleHours)} · ${chartMode === 'bars' ? 'сверху — лидер дня' : 'динамика'}`}
             </div>
           </div>
 
@@ -404,7 +407,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       <div className="glass-card rounded-2xl p-4">
         <div className="flex items-center justify-between mb-3">
           <div className="text-[15px] font-semibold text-zinc-100">
-            Разбивка ({source === 'tag' ? 'Теги' : 'Приложения'})
+            Разбивка ({effectiveSource === 'tag' ? 'Теги' : 'Приложения'})
           </div>
           <span className="text-xs text-zinc-400">Тап — скрыть</span>
         </div>

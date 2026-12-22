@@ -16,6 +16,37 @@ public class ChronoDbPlugin extends Plugin {
     private volatile boolean colorsRefreshed = false;
 
     @PluginMethod
+    public void loadMeta(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                ChronoDbHelper helper = ChronoDbHelper.getInstance(getContext());
+                if (!colorsRefreshed) {
+                    colorsRefreshed = true;
+                    helper.refreshInstalledAppColors(getContext());
+                }
+                JSObject meta = helper.loadMetaAsJSObject();
+                call.resolve(meta);
+            } catch (Exception e) {
+                call.reject("DB meta load failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void loadActivitiesChunk(PluginCall call) {
+        int offset = call.getInt("offset", 0);
+        int limit = call.getInt("limit", 8000);
+        executor.execute(() -> {
+            try {
+                JSObject chunk = ChronoDbHelper.getInstance(getContext()).loadActivitiesChunk(offset, limit);
+                call.resolve(chunk);
+            } catch (Exception e) {
+                call.reject("DB chunk load failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
     public void loadAllData(PluginCall call) {
         executor.execute(() -> {
             try {
@@ -60,6 +91,21 @@ public class ChronoDbPlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("Bundle import failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void importDeviceArchiveBundle(PluginCall call) {
+        String bundleJson = call.getString("bundleJson", "");
+        executor.execute(() -> {
+            try {
+                int count = ChronoDbHelper.getInstance(getContext()).importDeviceArchiveBundle(bundleJson);
+                JSObject ret = new JSObject();
+                ret.put("imported", count);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Archive import failed: " + e.getMessage());
             }
         });
     }
