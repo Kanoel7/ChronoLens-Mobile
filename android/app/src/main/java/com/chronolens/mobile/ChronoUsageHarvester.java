@@ -29,13 +29,24 @@ public class ChronoUsageHarvester {
         "com.google.android.apps.nexuslauncher",
         "com.sec.android.app.launcher",
         "com.miui.home",
+        "com.mi.android.globallauncher",
         "com.android.launcher",
         "com.android.launcher3",
         "com.huawei.android.launcher",
         "com.oppo.launcher",
         "com.oneplus.launcher",
+        "com.realme.launcher",
+        "com.nothing.launcher",
+        "com.teslacoilsw.launcher",
         "android"
     ));
+
+    private static boolean isLauncherOrSystemNoise(String pkg) {
+        if (pkg == null) return true;
+        if (SYSTEM_NOISE_PACKAGES.contains(pkg)) return true;
+        String lower = pkg.toLowerCase();
+        return lower.contains("launcher") || lower.endsWith(".home") || lower.equals("com.miui.securitycenter");
+    }
 
     public static boolean hasUsageStatsPermission(Context ctx) {
         AppOpsManager appOps = (AppOpsManager) ctx.getSystemService(Context.APP_OPS_SERVICE);
@@ -177,7 +188,7 @@ public class ChronoUsageHarvester {
         if (dur < minDurMs) return;
         // Sanity cap: single continuous event shouldn't exceed 6h without screen event
         if (dur > 6L * 3_600_000L) endTs = startTs + 6L * 3_600_000L;
-        if (ignoreSystemUi && SYSTEM_NOISE_PACKAGES.contains(pkg)) return;
+        if (ignoreSystemUi && isLauncherOrSystemNoise(pkg)) return;
 
         String appName = resolveAppName(pm, labelCache, pkg);
         String color = hashColor(appName);

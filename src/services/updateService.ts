@@ -4,7 +4,7 @@ import { isNativeAndroid, nativeHttp } from './nativeBridge';
 const GITHUB_REPO = 'Kanoel7/ChronoLens-Mobile';
 const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const LAST_CHECK_KEY = 'chronolens_mobile_last_update_check_ts';
-export const FALLBACK_APP_VERSION = '1.0.2';
+export const FALLBACK_APP_VERSION = '1.0.3';
 
 export interface MobileUpdateInfo {
   ok: boolean;
@@ -74,7 +74,7 @@ export async function getCurrentAppVersion(): Promise<string> {
   return FALLBACK_APP_VERSION;
 }
 
-export function shouldAutoCheckUpdates(cooldownMs = 2 * 3_600_000): boolean {
+export function shouldAutoCheckUpdates(cooldownMs = 15 * 60_000): boolean {
   try {
     const last = Number(localStorage.getItem(LAST_CHECK_KEY) || '0');
     return Date.now() - last > cooldownMs;

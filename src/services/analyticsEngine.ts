@@ -50,8 +50,44 @@ export function matchesDeviceFilter(
  * Sorts stacked bar segments DESCENDING by value so the DOMINANT (longest) tag/app
  * is ALWAYS rendered at the TOP of each stacked bar (matching Desktop ChronoLens).
  */
-export function sortSegmentsDominantTop<T extends { value: number }>(segments: T[]): T[] {
-  return [...segments].filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
+export function isSystemNoiseApp(a: ActivityInterval): boolean {
+  if (a.track !== 'app') return false;
+  const hay = `${a.name} ${a.processName || ''}`.toLowerCase();
+  return (
+    hay.includes('launcher') ||
+    hay.includes('systemui') ||
+    hay.includes('miui.home')
+  );
+}
+
+/**
+ * Merges consecutive intervals of the same app/tag separated by <= maxGapMs so
+ * fragmented micro-switches become clean readable sessions.
+ */
+export function mergeNearbyIntervals(
+  items: ActivityInterval[],
+  maxGapMs = 120_000
+): ActivityInterval[] {
+  if (items.length <= 1) return items;
+  const sorted = [...items].sort((a, b) => a.startTs - b.startTs);
+  const out: ActivityInterval[] = [{ ...sorted[0] }];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const prev = out[out.length - 1];
+    const sameEntity =
+      prev.track === cur.track &&
+      prev.name.toLowerCase() === cur.name.toLowerCase() &&
+      prev.devicePlatform === cur.devicePlatform;
+
+    if (sameEntity && cur.startTs - prev.endTs <= maxGapMs) {
+      prev.endTs = Math.max(prev.endTs, cur.endTs);
+      if (!prev.detail && cur.detail) prev.detail = cur.detail;
+    } else {
+      out.push({ ...cur });
+    }
+  }
+  return out;
 }
 
 /**
@@ -105,10 +141,12 @@ export function computeDayTimeline(
   const { dayStartTs, dayEndTs } = getDayBounds(date);
   const tagColorMap = new Map(tags.map((t) => [t.name, t.color]));
 
-  const dayAll = clipToRange(allActivities, dayStartTs, dayEndTs).map((a) => ({
-    ...a,
-    devicePlatform: resolveDevicePlatform(a.deviceId, devices, a.devicePlatform),
-  }));
+  const dayAll = clipToRange(allActivities, dayStartTs, dayEndTs)
+    .filter((a) => !isSystemNoiseApp(a))
+    .map((a) => ({
+      ...a,
+      devicePlatform: resolveDevicePlatform(a.deviceId, devices, a.devicePlatform),
+    }));
 
   // PC vs Mobile active balance (same rule as totalActiveSec so single-device views match 100%)
   const pcUsage = dayAll.filter(
@@ -400,14 +438,18 @@ export function computeInsights(
   const tagColorMap = new Map(tags.map((t) => [t.name, t.color]));
 
   const filtered = clipToRange(
-    allActivities.filter((a) => matchesDeviceFilter(a, deviceFilter, devices)),
+    allActivities.filter(
+      (a) => !isSystemNoiseApp(a) && matchesDeviceFilter(a, deviceFilter, devices)
+    ),
     rangeStart,
     rangeEnd
   );
 
   const apps = filtered.filter((a) => a.track === 'app');
   const tagBlocks = filtered.filter((a) => a.track === 'tag');
-  const profileItems = source === 'tag' && tagBlocks.length > 0 ? tagBlocks : apps;
+  const effectiveSource: AnalyticsSource =
+    source === 'tag' && tagBlocks.length > 0 ? 'tag' : 'app';
+  const profileItems = effectiveSource === 'tag' ? tagBlocks : apps;
 
   // Group days with actual activity
   const activeDaysSet = new Set<string>();
@@ -415,6 +457,18 @@ export function computeInsights(
   const dayTaggedMs = new Map<string, number>();
   const dayDeepMs = new Map<string, number>();
   const daySwitches = new Map<string, number>();
+
+  // Merge brief <2m interruptions per app when measuring continuous focus blocks
+  const mergedAppsForFocus = mergeNearbyIntervals(apps, 120_000);
+  if (effectiveSource === 'app') {
+    for (const a of mergedAppsForFocus) {
+      const dur = Math.max(0, a.endTs - a.startTs);
+      if (dur >= 20 * 60_000) {
+        const dStr = formatDateStr(new Date(a.startTs));
+        dayDeepMs.set(dStr, (dayDeepMs.get(dStr) || 0) + dur);
+      }
+    }
+  }
 
   let prevAppName = '';
   let prevAppDay = '';
@@ -428,9 +482,6 @@ export function computeInsights(
     }
     prevAppName = a.name;
     prevAppDay = dStr;
-    if (dur >= 25 * 60_000 && source === 'app') {
-      dayDeepMs.set(dStr, (dayDeepMs.get(dStr) || 0) + dur);
-    }
   }
 
   for (const t of tagBlocks) {

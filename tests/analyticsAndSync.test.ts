@@ -4,7 +4,9 @@ import {
   computeInsights,
   computeMergedDurationSec,
   computeStatistics,
+  isSystemNoiseApp,
   matchRuleForApp,
+  mergeNearbyIntervals,
   searchActivities,
 } from '../src/services/analyticsEngine';
 import {
@@ -137,9 +139,71 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
   });
 
   it('compares semantic versions accurately for GitHub Releases auto-updater', () => {
-    expect(compareSemver('1.0.2', '1.0.1')).toBe(1);
+    expect(compareSemver('1.0.3', '1.0.2')).toBe(1);
     expect(compareSemver('v1.2.0', '1.0.9')).toBe(1);
     expect(compareSemver('1.0.2', 'v1.0.2')).toBe(0);
     expect(compareSemver('1.0.0', '1.0.2')).toBe(-1);
+  });
+
+  it('filters POCO/Android launcher noise and merges fragmented same-app micro-intervals', () => {
+    const t0 = 1_700_000_000_000;
+    expect(
+      isSystemNoiseApp({
+        id: 1,
+        deviceId: 'android-1',
+        devicePlatform: 'android',
+        track: 'app',
+        startTs: t0,
+        endTs: t0 + 10_000,
+        name: 'POCO Launcher',
+        detail: null,
+        processName: 'com.mi.android.globallauncher',
+        color: null,
+        tagId: null,
+        source: 'tracker',
+        aiConfidence: null,
+        isAiUnreviewed: false,
+      })
+    ).toBe(true);
+
+    const merged = mergeNearbyIntervals(
+      [
+        {
+          id: 1,
+          deviceId: 'android-1',
+          devicePlatform: 'android',
+          track: 'app',
+          startTs: t0,
+          endTs: t0 + 30_000,
+          name: 'YouTube',
+          detail: null,
+          processName: 'com.google.android.youtube',
+          color: '#fbbf24',
+          tagId: null,
+          source: 'tracker',
+          aiConfidence: null,
+          isAiUnreviewed: false,
+        },
+        {
+          id: 2,
+          deviceId: 'android-1',
+          devicePlatform: 'android',
+          track: 'app',
+          startTs: t0 + 50_000, // 20s gap -> should merge!
+          endTs: t0 + 120_000,
+          name: 'YouTube',
+          detail: null,
+          processName: 'com.google.android.youtube',
+          color: '#fbbf24',
+          tagId: null,
+          source: 'tracker',
+          aiConfidence: null,
+          isAiUnreviewed: false,
+        },
+      ],
+      120_000
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0].endTs - merged[0].startTs).toBe(120_000);
   });
 });

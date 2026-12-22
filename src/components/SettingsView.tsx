@@ -47,18 +47,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex flex-col gap-3.5 pb-16">
       {/* Device Identity & Android Tracker */}
       <div className="glass-panel rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-zinc-100">
-          <ShieldCheck className="w-4 h-4 text-emerald-300" />
+        <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+          <ShieldCheck className="w-4.5 h-4.5 text-emerald-300" />
           Android-трекер и разрешения
         </div>
 
-        <label className="flex flex-col gap-1 text-[11px] text-zinc-400">
+        <label className="flex flex-col gap-1.5 text-xs text-zinc-300">
           Имя этого устройства (видно на ПК и в Drive)
           <input
             type="text"
             value={settings.deviceName}
             onChange={(e) => onUpdateSettings({ ...settings, deviceName: e.target.value })}
-            className="px-3 py-2 rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs text-zinc-100 outline-none focus:border-indigo-400"
+            className="px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/[0.1] text-sm text-zinc-100 outline-none focus:border-indigo-400"
           />
         </label>
 
@@ -123,8 +123,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* AI Configuration */}
       <div className="glass-panel rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 text-xs font-bold text-zinc-100">
-          <Sparkles className="w-4 h-4 text-indigo-300" />
+        <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+          <Sparkles className="w-4.5 h-4.5 text-indigo-300" />
           AI Auto-Tag & Period Recap
         </div>
 
@@ -234,9 +234,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center gap-2">
             <ArrowUpCircle className="w-4 h-4 text-indigo-300" />
             <div>
-              <div className="text-xs font-bold text-zinc-100">Обновления (GitHub Releases)</div>
-              <div className="text-[10.5px] text-zinc-400">
-                Текущая версия: v{updateInfo?.currentVersion || '1.0.2'}
+              <div className="text-sm font-bold text-zinc-100">Обновления (GitHub Releases)</div>
+              <div className="text-xs text-zinc-400">
+                Текущая версия: v{updateInfo?.currentVersion || '1.0.3'}
               </div>
             </div>
           </div>
@@ -297,8 +297,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
-      <div className="text-center text-[10.5px] text-zinc-600 pt-1">
-        ChronoLens Android v{updateInfo?.currentVersion || '1.0.2'} · Device ID:{' '}
+      <div className="text-center text-xs text-zinc-500 pt-1">
+        ChronoLens Android v{updateInfo?.currentVersion || '1.0.3'} · Device ID:{' '}
         <span className="font-mono">{settings.deviceId}</span>
       </div>
     </div>

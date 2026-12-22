@@ -33,6 +33,8 @@ interface TodayViewProps {
   onDiscardAllAi: () => void;
 }
 
+const CHART_MAX_PX = 114;
+
 export const TodayView: React.FC<TodayViewProps> = ({
   timeline,
   deviceFilter,
@@ -50,7 +52,6 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
 
   const visibleHours = useMemo(() => {
-    // Show active window (e.g. 08:00..23:00 or any hours with data)
     const active = timeline.hourlyBuckets.filter((b) => b.totalMinutes > 0);
     if (active.length === 0) return timeline.hourlyBuckets.slice(8, 22);
     const minH = Math.max(0, Math.min(8, active[0].hour));
@@ -91,8 +92,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
           : 0;
 
   const hasUnreviewedAi = timeline.tags.some((t) => t.isAiUnreviewed);
+  const showingAppsFallback = hourlySource === 'tag' && timeline.tags.length === 0;
 
-  // Collect legend items across visible hours
   const legendItems = useMemo(() => {
     const map = new Map<string, { color: string; minutes: number }>();
     for (const h of visibleHours) {
@@ -109,28 +110,30 @@ export const TodayView: React.FC<TodayViewProps> = ({
   }, [visibleHours]);
 
   const topAppMax = timeline.topApps[0]?.durationSec || 1;
+  const labelStep = visibleHours.length > 16 ? 3 : 2;
 
   return (
-    <div className="flex flex-col gap-3.5 pb-28">
+    <div className="flex flex-col gap-4 pb-28">
       {/* Android Usage Access Permission Banner */}
       {permission && !permission.granted && (
         <motion.div
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="glass-card rounded-2xl p-3.5 border-amber-400/30 bg-amber-500/10 flex flex-col gap-2.5"
+          className="glass-card rounded-2xl p-4 border-amber-400/30 bg-amber-500/10 flex flex-col gap-3"
         >
-          <div className="flex items-start gap-2.5">
+          <div className="flex items-start gap-3">
             <ShieldAlert className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
             <div>
-              <div className="text-xs font-semibold text-amber-100">
+              <div className="text-sm font-semibold text-amber-100">
                 Разреши доступ к истории использования
               </div>
-              <div className="text-[11px] text-amber-200/80 mt-0.5 leading-relaxed">
+              <div className="text-xs text-amber-200/85 mt-1 leading-relaxed">
                 Чтобы ChronoLens автоматически трекал твои Android-приложения (и сразу подтянул
                 последние 7 дней), включи Usage Access для ChronoLens.
               </div>
-              <div className="text-[10px] text-amber-200/65 mt-1 leading-relaxed">
-                Если Android пишет «Доступ запрещён»: зажми иконку ChronoLens → О приложении → ⋮ (или внизу) → «Разрешить ограниченные настройки».
+              <div className="text-[11px] text-amber-200/70 mt-1.5 leading-relaxed">
+                Если Android пишет «Доступ запрещён»: зажми иконку ChronoLens → О приложении → ⋮
+                (или внизу) → «Разрешить ограниченные настройки».
               </div>
             </div>
           </div>
@@ -140,7 +143,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 hapticTap('medium');
                 onOpenUsageSettings();
               }}
-              className="flex-1 py-2 rounded-xl bg-amber-400 text-[#09090d] text-xs font-semibold active:scale-[0.98] transition-transform"
+              className="flex-1 py-2.5 rounded-xl bg-amber-400 text-[#09090d] text-sm font-bold active:scale-[0.98] transition-transform"
             >
               Открыть настройки доступа
             </button>
@@ -149,9 +152,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 hapticTap('light');
                 onLoadDemo();
               }}
-              className="px-3 py-2 rounded-xl bg-white/[0.08] text-zinc-200 text-xs font-medium active:scale-[0.98] transition-transform flex items-center gap-1"
+              className="px-3.5 py-2.5 rounded-xl bg-white/[0.08] text-zinc-200 text-xs font-semibold active:scale-[0.98] transition-transform flex items-center gap-1.5"
             >
-              <Database className="w-3.5 h-3.5" />
+              <Database className="w-4 h-4" />
               Демо
             </button>
           </div>
@@ -167,14 +170,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+            <div className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
               {formatPrettyDate(timeline.date)}
             </div>
-            <div className="text-3xl font-bold tracking-tight text-white mt-0.5 tabular-nums">
+            <div className="text-4xl font-bold tracking-tight text-white mt-1 tabular-nums">
               {formatDuration(timeline.totalActiveSec)}
             </div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">
-              Размечено тегами: {formatDuration(timeline.totalTaggedSec)} · Переключений:{' '}
+            <div className="text-xs text-zinc-300/80 mt-1">
+              Теги: {formatDuration(timeline.totalTaggedSec)} · Переключений:{' '}
               {timeline.contextSwitches}
             </div>
           </div>
@@ -185,15 +188,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
               hapticTap('medium');
               onRunAiAutoTag();
             }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/35 text-xs font-semibold text-indigo-100 active:scale-95 transition-all disabled:opacity-50"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/35 text-xs font-semibold text-indigo-100 active:scale-95 transition-all disabled:opacity-50"
           >
-            <Sparkles className={`w-3.5 h-3.5 text-indigo-300 ${aiRunning ? 'animate-spin' : ''}`} />
+            <Sparkles className={`w-4 h-4 text-indigo-300 ${aiRunning ? 'animate-spin' : ''}`} />
             <span>{aiRunning ? 'AI...' : 'AI Теги'}</span>
           </button>
         </div>
 
         {/* PC vs Android balance bar */}
-        <div className="mt-3.5">
+        <div className="mt-4">
           <div className="h-2.5 rounded-full bg-white/[0.07] overflow-hidden flex">
             {pcPct > 0 && (
               <motion.div
@@ -212,13 +215,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
               />
             )}
           </div>
-          <div className="flex items-center justify-between text-[11px] text-zinc-300 mt-1.5">
+          <div className="flex items-center justify-between text-xs text-zinc-200 mt-2">
             <span className="flex items-center gap-1.5">
-              <Monitor className="w-3.5 h-3.5 text-sky-300" />
+              <Monitor className="w-4 h-4 text-sky-300" />
               ПК · {pcPct}% ({formatDuration(timeline.pcActiveSec)})
             </span>
             <span className="flex items-center gap-1.5">
-              <Smartphone className="w-3.5 h-3.5 text-emerald-300" />
+              <Smartphone className="w-4 h-4 text-emerald-300" />
               Android · {mobPct}% ({formatDuration(timeline.mobileActiveSec)})
             </span>
           </div>
@@ -227,7 +230,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
       {/* AI feedback / confirm unreviewed blocks */}
       {(aiMessage || hasUnreviewedAi) && (
-        <div className="glass-card rounded-2xl p-3 border-indigo-400/25 flex flex-col gap-2">
+        <div className="glass-card rounded-2xl p-3.5 border-indigo-400/25 flex flex-col gap-2.5">
           {aiMessage && <div className="text-xs text-indigo-100 leading-relaxed">{aiMessage}</div>}
           {hasUnreviewedAi && (
             <div className="flex items-center gap-2">
@@ -236,43 +239,47 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   hapticTap('medium');
                   onConfirmAllAi();
                 }}
-                className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-xs font-medium active:scale-95"
+                className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 text-xs font-semibold active:scale-95"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" /> Подтвердить AI-теги
+                <CheckCircle2 className="w-4 h-4" /> Подтвердить AI-теги
               </button>
               <button
                 onClick={() => {
                   hapticTap('light');
                   onDiscardAllAi();
                 }}
-                className="px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/25 text-rose-200 text-xs font-medium active:scale-95 flex items-center gap-1"
+                className="px-3.5 py-2 rounded-xl bg-rose-500/15 border border-rose-400/25 text-rose-200 text-xs font-semibold active:scale-95 flex items-center gap-1"
               >
-                <XCircle className="w-3.5 h-3.5" /> Сбросить
+                <XCircle className="w-4 h-4" /> Сбросить
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Stacked Hourly Activity Bars (Dominant tag/app on TOP!) */}
+      {/* Stacked Hourly Activity Bars — FIXED BASELINE & PROPORTIONAL HEIGHTS */}
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, delay: 0.05 }}
-        className="glass-card rounded-2xl p-3.5"
+        className="glass-card rounded-2xl p-4"
       >
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center justify-between gap-2 mb-3">
           <div>
-            <div className="text-xs font-semibold text-zinc-100">Активность по часам</div>
-            <div className="text-[10px] text-zinc-500">Сверху столбца — главный тег / приложение</div>
+            <div className="text-[15px] font-semibold text-zinc-100">Активность по часам</div>
+            <div className="text-xs text-zinc-400 mt-0.5">
+              {showingAppsFallback
+                ? 'Тегов пока нет — показаны приложения'
+                : 'Сверху столбца — лидер часа'}
+            </div>
           </div>
-          <div className="flex items-center p-0.5 rounded-lg bg-white/[0.05] border border-white/[0.07]">
+          <div className="flex items-center p-0.5 rounded-xl bg-white/[0.05] border border-white/[0.07] shrink-0">
             <button
               onClick={() => {
                 hapticTap('light');
                 onChangeHourlySource('tag');
               }}
-              className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 hourlySource === 'tag'
                   ? 'bg-indigo-500/28 text-indigo-100'
                   : 'text-zinc-400'
@@ -285,7 +292,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 hapticTap('light');
                 onChangeHourlySource('app');
               }}
-              className={`px-2.5 py-1 rounded-md text-[10px] font-semibold transition-all ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 hourlySource === 'app'
                   ? 'bg-sky-500/25 text-sky-100'
                   : 'text-zinc-400'
@@ -296,9 +303,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </div>
 
-        <div className="h-[110px] flex items-end gap-1 pt-3">
+        {/* Bars aligned to a single crisp baseline */}
+        <div className="flex items-end gap-1 h-[126px] pt-2 border-b border-white/[0.08]">
           {visibleHours.map((b) => {
             const isSel = activeBucket?.hour === b.hour;
+            const totalPx =
+              b.totalMinutes > 0
+                ? Math.max(5, Math.round((b.totalMinutes / maxHourMin) * CHART_MAX_PX))
+                : 0;
+            const topSegs = b.segments.slice(0, 5);
             return (
               <button
                 key={b.hour}
@@ -306,46 +319,57 @@ export const TodayView: React.FC<TodayViewProps> = ({
                   hapticTap('light');
                   setSelectedHour(b.hour);
                 }}
-                className="flex-1 h-full flex flex-col items-center justify-end gap-1 group"
+                className="flex-1 h-full flex items-end justify-center pb-0.5"
               >
-                <div
-                  className={`w-full max-w-[18px] rounded-t-[5px] rounded-b-[2px] overflow-hidden flex flex-col gap-[1.5px] transition-transform ${
-                    isSel ? 'scale-[1.06] ring-1 ring-white/50' : ''
-                  }`}
-                >
-                  {b.segments.length === 0 ? (
-                    <div className="h-[3px] w-full bg-white/[0.06] rounded-full" />
-                  ) : (
-                    b.segments.map((seg) => {
-                      const px = Math.max(3, Math.round((seg.minutes / maxHourMin) * 82));
-                      return (
-                        <motion.div
-                          key={seg.name}
-                          initial={{ scaleY: 0 }}
-                          animate={{ scaleY: 1 }}
-                          transition={{ duration: 0.3 }}
-                          style={{ height: `${px}px`, backgroundColor: seg.color }}
-                          className="w-full origin-bottom"
-                        />
-                      );
-                    })
-                  )}
-                </div>
-                <span
-                  className={`text-[9px] tabular-nums ${
-                    isSel ? 'text-indigo-200 font-bold' : 'text-zinc-500'
-                  }`}
-                >
-                  {b.hour % 2 === 0 ? `${b.hour}` : ''}
-                </span>
+                {totalPx === 0 ? (
+                  <div className="w-full max-w-[16px] h-[3px] rounded-full bg-white/[0.06]" />
+                ) : (
+                  <div
+                    style={{ height: `${totalPx}px` }}
+                    className={`w-full max-w-[18px] rounded-t-[5px] rounded-b-[2px] overflow-hidden flex flex-col gap-[1px] transition-transform ${
+                      isSel ? 'scale-[1.06] ring-1 ring-white/70' : ''
+                    }`}
+                  >
+                    {topSegs.map((seg) => (
+                      <div
+                        key={seg.name}
+                        style={{
+                          flexGrow: Math.max(0.2, seg.minutes),
+                          flexBasis: 0,
+                          minHeight: '2px',
+                          backgroundColor: seg.color,
+                        }}
+                        className="w-full"
+                      />
+                    ))}
+                  </div>
+                )}
               </button>
             );
           })}
         </div>
 
+        {/* Fixed-height X-axis labels row (never shifts bars!) */}
+        <div className="flex items-center gap-1 h-5 mt-1">
+          {visibleHours.map((b, idx) => {
+            const isSel = activeBucket?.hour === b.hour;
+            const show = idx % labelStep === 0 || isSel;
+            return (
+              <div
+                key={b.hour}
+                className={`flex-1 text-center text-[11px] leading-5 tabular-nums ${
+                  isSel ? 'text-indigo-200 font-bold' : 'text-zinc-500'
+                }`}
+              >
+                {show ? b.hour : '\u00A0'}
+              </div>
+            );
+          })}
+        </div>
+
         {activeBucket && activeBucket.totalMinutes > 0 && (
-          <div className="mt-2.5 p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.06] text-[11px]">
-            <div className="flex items-center justify-between text-zinc-200 font-medium mb-1">
+          <div className="mt-2.5 p-3 rounded-xl bg-white/[0.045] border border-white/[0.07] text-xs">
+            <div className="flex items-center justify-between text-zinc-100 font-semibold mb-1.5">
               <span>
                 {String(activeBucket.hour).padStart(2, '0')}:00 –{' '}
                 {String(activeBucket.hour).padStart(2, '0')}:59
@@ -354,14 +378,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 {Math.round(activeBucket.totalMinutes)} мин
               </span>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-x-3 gap-y-1.5">
               {activeBucket.segments.slice(0, 4).map((s) => (
-                <span key={s.name} className="inline-flex items-center gap-1 text-[10px] text-zinc-300">
+                <span key={s.name} className="inline-flex items-center gap-1.5 text-xs text-zinc-200">
                   <span
-                    className="w-2 h-2 rounded-[2px]"
+                    className="w-2.5 h-2.5 rounded-[3px] shrink-0"
                     style={{ backgroundColor: s.color }}
                   />
-                  {s.name} {Math.round(s.minutes)}м
+                  {s.name} {s.minutes >= 1 ? `${Math.round(s.minutes)}м` : `${Math.round(s.minutes * 60)}с`}
                 </span>
               ))}
             </div>
@@ -369,10 +393,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
         )}
 
         {legendItems.length > 0 && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2.5">
+          <div className="flex flex-wrap gap-x-3.5 gap-y-1.5 mt-3">
             {legendItems.map((l) => (
-              <span key={l.name} className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400">
-                <span className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: l.color }} />
+              <span key={l.name} className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                <span className="w-2.5 h-2.5 rounded-[3px]" style={{ backgroundColor: l.color }} />
                 {l.name}
               </span>
             ))}
@@ -385,39 +409,39 @@ export const TodayView: React.FC<TodayViewProps> = ({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, delay: 0.1 }}
-        className="glass-card rounded-2xl p-3.5"
+        className="glass-card rounded-2xl p-4"
       >
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-xs font-semibold text-zinc-100">Топ приложений сегодня</div>
-          <span className="text-[10px] text-zinc-500">{timeline.topApps.length} прил.</span>
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-[15px] font-semibold text-zinc-100">Топ приложений сегодня</div>
+          <span className="text-xs text-zinc-400">{timeline.topApps.length} прил.</span>
         </div>
 
         {timeline.topApps.length === 0 ? (
-          <div className="py-5 text-center text-xs text-zinc-500">
+          <div className="py-5 text-center text-sm text-zinc-400">
             Пока нет данных за этот день.
             <button
               onClick={onLoadDemo}
-              className="block mx-auto mt-2 px-3 py-1.5 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs"
+              className="block mx-auto mt-3 px-4 py-2 rounded-xl bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-xs font-semibold"
             >
               Загрузить демо-историю (14 дней)
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-2.5">
-            {timeline.topApps.slice(0, 6).map((a) => {
+          <div className="flex flex-col gap-3">
+            {timeline.topApps.slice(0, 7).map((a) => {
               const pct = Math.max(4, Math.round((a.durationSec / topAppMax) * 100));
               const isPc = a.devicePlatform === 'windows';
               return (
-                <div key={`${a.name}-${a.devicePlatform}`} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
+                <div key={`${a.name}-${a.devicePlatform}`} className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-sm gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        className="w-3 h-3 rounded-full shrink-0"
                         style={{ backgroundColor: a.color }}
                       />
                       <span className="truncate text-zinc-100 font-medium">{a.name}</span>
                       <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded-md font-medium shrink-0 ${
+                        className={`text-[11px] px-2 py-0.5 rounded-md font-medium shrink-0 ${
                           isPc
                             ? 'bg-sky-500/15 text-sky-300'
                             : 'bg-emerald-500/15 text-emerald-300'
@@ -426,17 +450,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
                         {isPc ? 'ПК' : 'Android'}
                       </span>
                     </div>
-                    <span className="text-zinc-300 font-semibold tabular-nums shrink-0">
+                    <span className="text-zinc-200 font-semibold tabular-nums shrink-0">
                       {formatDuration(a.durationSec)}
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-white/[0.05] overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-white/[0.06] overflow-hidden">
                     <motion.div
                       initial={{ width: 0 }}
                       animate={{ width: `${pct}%` }}
                       transition={{ duration: 0.4 }}
                       style={{ backgroundColor: a.color }}
-                      className="h-full rounded-full opacity-85"
+                      className="h-full rounded-full opacity-90"
                     />
                   </div>
                 </div>

@@ -82,7 +82,7 @@ export default function App() {
   const [settings, setSettings] = useState<MobileSettings>(() => loadSettings());
   const [tab, setTab] = useState<MobileTab>('today');
   const [subView, setSubView] = useState<'tags' | 'search' | 'settings' | null>(null);
-  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
+  const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('android');
 
   const [date, setDate] = useState<string>(() => formatDateStr(new Date()));
   const [todayHourlySource, setTodayHourlySource] = useState<AnalyticsSource>('tag');

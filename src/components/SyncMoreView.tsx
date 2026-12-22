@@ -83,8 +83,8 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
               <Cloud className="w-4 h-4 text-indigo-200" />
             </div>
             <div>
-              <div className="text-xs font-bold text-white">Google Drive Sync</div>
-              <div className="text-[10.5px] text-zinc-300">
+              <div className="text-sm font-bold text-white">Google Drive Sync</div>
+              <div className="text-xs text-zinc-300">
                 {settings.googleDrive.connected
                   ? settings.googleDrive.email || 'Подключено'
                   : 'Бесплатная облачная синхронизация'}
@@ -175,8 +175,8 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
               <Wifi className="w-4 h-4 text-emerald-300" />
             </div>
             <div>
-              <div className="text-xs font-bold text-zinc-100">Прямой Wi-Fi Sync с ПК</div>
-              <div className="text-[10.5px] text-zinc-400">
+              <div className="text-sm font-bold text-zinc-100">Прямой Wi-Fi Sync с ПК</div>
+              <div className="text-xs text-zinc-400">
                 Мгновенный обмен по домашнему Wi-Fi без облака
               </div>
             </div>
@@ -268,7 +268,7 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
 
       {/* Linked Devices List */}
       <div className="glass-card rounded-2xl p-3.5">
-        <div className="text-xs font-semibold text-zinc-100 mb-2">Связанные устройства</div>
+        <div className="text-sm font-semibold text-zinc-100 mb-2">Связанные устройства</div>
         <div className="flex flex-col divide-y divide-white/[0.06]">
           {devices.map((d) => {
             const isPc = d.platform === 'windows';
@@ -312,8 +312,8 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
           }}
           className="w-full px-4 py-3.5 flex items-center justify-between active:bg-white/[0.04]"
         >
-          <span className="flex items-center gap-3 text-xs font-semibold text-zinc-100">
-            <Tag className="w-4 h-4 text-indigo-300" />
+          <span className="flex items-center gap-3 text-sm font-semibold text-zinc-100">
+            <Tag className="w-4.5 h-4.5 text-indigo-300" />
             Теги и авто-правила
           </span>
           <ChevronRight className="w-4 h-4 text-zinc-500" />
@@ -326,8 +326,8 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
           }}
           className="w-full px-4 py-3.5 flex items-center justify-between active:bg-white/[0.04]"
         >
-          <span className="flex items-center gap-3 text-xs font-semibold text-zinc-100">
-            <Search className="w-4 h-4 text-sky-300" />
+          <span className="flex items-center gap-3 text-sm font-semibold text-zinc-100">
+            <Search className="w-4.5 h-4.5 text-sky-300" />
             Поиск по всей истории
           </span>
           <ChevronRight className="w-4 h-4 text-zinc-500" />
@@ -340,8 +340,8 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
           }}
           className="w-full px-4 py-3.5 flex items-center justify-between active:bg-white/[0.04]"
         >
-          <span className="flex items-center gap-3 text-xs font-semibold text-zinc-100">
-            <Settings className="w-4 h-4 text-emerald-300" />
+          <span className="flex items-center gap-3 text-sm font-semibold text-zinc-100">
+            <Settings className="w-4.5 h-4.5 text-emerald-300" />
             Настройки AI и трекера
           </span>
           <ChevronRight className="w-4 h-4 text-zinc-500" />
