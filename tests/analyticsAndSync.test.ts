@@ -15,6 +15,7 @@ import {
   parsePairingInput,
 } from '../src/services/syncProtocol';
 import { createSyntheticDemoData } from '../src/services/nativeBridge';
+import { compareSemver } from '../src/services/updateService';
 import { formatDateStr, shiftDateStr } from '../src/lib/format';
 
 describe('ChronoLens Mobile Analytics & Sync Engine', () => {
@@ -133,5 +134,12 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
     const tgApp = demo.activities.find((a) => a.track === 'app' && a.name === 'Telegram')!;
     const rule = matchRuleForApp(tgApp, demo.rules);
     expect(rule?.tagName).toBe('Communication');
+  });
+
+  it('compares semantic versions accurately for GitHub Releases auto-updater', () => {
+    expect(compareSemver('1.0.2', '1.0.1')).toBe(1);
+    expect(compareSemver('v1.2.0', '1.0.9')).toBe(1);
+    expect(compareSemver('1.0.2', 'v1.0.2')).toBe(0);
+    expect(compareSemver('1.0.0', '1.0.2')).toBe(-1);
   });
 });

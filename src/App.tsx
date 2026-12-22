@@ -51,6 +51,12 @@ import { TagsView } from './components/TagsView';
 import { SearchView } from './components/SearchView';
 import { SettingsView } from './components/SettingsView';
 import { TagBlockSheet } from './components/TagBlockSheet';
+import { UpdateSheet } from './components/UpdateSheet';
+import {
+  checkForMobileUpdates,
+  MobileUpdateInfo,
+  shouldAutoCheckUpdates,
+} from './services/updateService';
 
 function computeStatsRange(preset: StatsPresetId): {
   fromDate: string;
@@ -99,6 +105,10 @@ export default function App() {
   const [recap, setRecap] = useState<PeriodRecapResult | null>(null);
   const [recapLoading, setRecapLoading] = useState(false);
 
+  const [updateInfo, setUpdateInfo] = useState<MobileUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateSheetOpen, setUpdateSheetOpen] = useState(false);
+
   const [sheet, setSheet] = useState<{
     open: boolean;
     mode: 'create' | 'edit';
@@ -142,8 +152,24 @@ export default function App() {
     setDevices(store.devices);
   }, []);
 
+  const handleCheckUpdates = useCallback(async (openIfAvailable = false) => {
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForMobileUpdates();
+      setUpdateInfo(res);
+      if (openIfAvailable && res.updateAvailable) {
+        setUpdateSheetOpen(true);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
   useEffect(() => {
     refreshData(settings);
+    if (shouldAutoCheckUpdates()) {
+      void handleCheckUpdates(false);
+    }
     // Re-harvest UsageStats whenever user returns to the app (e.g. after granting Usage Access!)
     let listener: { remove: () => Promise<void> } | null = null;
     if (isNativeAndroid()) {
@@ -372,6 +398,8 @@ export default function App() {
           setSubView(null);
           setTab('sync');
         }}
+        updateVersion={updateInfo?.updateAvailable ? updateInfo.latestVersion : null}
+        onTapUpdatePill={() => setUpdateSheetOpen(true)}
         subViewTitle={subTitle}
         onBack={() => setSubView(null)}
       />
@@ -415,6 +443,10 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   permission={permission}
+                  updateInfo={updateInfo}
+                  checkingUpdate={checkingUpdate}
+                  onCheckUpdates={() => void handleCheckUpdates(true)}
+                  onOpenUpdateSheet={() => setUpdateSheetOpen(true)}
                   onUpdateSettings={updateSettings}
                   onOpenUsageSettings={() => chronoBridge.openUsageAccessSettings()}
                   onOpenBatterySettings={() => chronoBridge.openBatteryOptimizationSettings()}
@@ -611,6 +643,11 @@ export default function App() {
               }
             : undefined
         }
+      />
+      <UpdateSheet
+        open={updateSheetOpen}
+        info={updateInfo}
+        onClose={() => setUpdateSheetOpen(false)}
       />
     </div>
   );

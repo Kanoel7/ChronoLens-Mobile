@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ChronoUsagePlugin.class);
         registerPlugin(ChronoDbPlugin.class);
         registerPlugin(ChronoNetPlugin.class);
+        registerPlugin(ChronoUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

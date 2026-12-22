@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Monitor, RefreshCw, Smartphone } from 'lucide-react';
+import { ArrowUpCircle, Monitor, RefreshCw, Smartphone } from 'lucide-react';
 import { DeviceFilter } from '../types/chronolens';
 import { hapticTap } from '../services/nativeBridge';
 
@@ -11,6 +11,8 @@ interface AppHeaderProps {
   syncing: boolean;
   syncConnected: boolean;
   onTapSyncPill: () => void;
+  updateVersion?: string | null;
+  onTapUpdatePill?: () => void;
   subViewTitle?: string | null;
   onBack?: () => void;
 }
@@ -28,6 +30,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   syncing,
   syncConnected,
   onTapSyncPill,
+  updateVersion,
+  onTapUpdatePill,
   subViewTitle,
   onBack,
 }) => {
@@ -58,26 +62,40 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           </div>
         )}
 
-        <button
-          onClick={() => {
-            hapticTap('light');
-            onTapSyncPill();
-          }}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] active:scale-95 border border-white/[0.08] text-[11px] text-zinc-300 transition-transform"
-        >
-          {syncing ? (
-            <RefreshCw className="w-3 h-3 text-indigo-300 animate-spin" />
-          ) : (
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                syncConnected
-                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-                  : 'bg-amber-400'
-              }`}
-            />
+        <div className="flex items-center gap-1.5">
+          {updateVersion && onTapUpdatePill && (
+            <button
+              onClick={() => {
+                hapticTap('medium');
+                onTapUpdatePill();
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-[11px] font-semibold text-indigo-100 active:scale-95 transition-transform"
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5 text-indigo-300" />
+              <span>v{updateVersion}</span>
+            </button>
           )}
-          <span>{syncing ? 'Синхр...' : syncConnected ? 'Sync OK' : 'Настроить Sync'}</span>
-        </button>
+          <button
+            onClick={() => {
+              hapticTap('light');
+              onTapSyncPill();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] active:scale-95 border border-white/[0.08] text-[11px] text-zinc-300 transition-transform"
+          >
+            {syncing ? (
+              <RefreshCw className="w-3 h-3 text-indigo-300 animate-spin" />
+            ) : (
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  syncConnected
+                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                    : 'bg-amber-400'
+                }`}
+              />
+            )}
+            <span>{syncing ? 'Синхр...' : syncConnected ? 'Sync OK' : 'Sync'}</span>
+          </button>
+        </div>
       </div>
 
       {showDeviceSwitcher && !subViewTitle && (

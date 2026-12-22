@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  ArrowUpCircle,
   BatteryCharging,
   Database,
   KeyRound,
@@ -8,11 +9,16 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { MobileSettings, UsagePermissionStatus } from '../types/chronolens';
+import { MobileUpdateInfo } from '../services/updateService';
 import { hapticTap } from '../services/nativeBridge';
 
 interface SettingsViewProps {
   settings: MobileSettings;
   permission: UsagePermissionStatus | null;
+  updateInfo: MobileUpdateInfo | null;
+  checkingUpdate: boolean;
+  onCheckUpdates: () => void;
+  onOpenUpdateSheet: () => void;
   onUpdateSettings: (next: MobileSettings) => void;
   onOpenUsageSettings: () => void;
   onOpenBatterySettings: () => void;
@@ -25,6 +31,10 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   permission,
+  updateInfo,
+  checkingUpdate,
+  onCheckUpdates,
+  onOpenUpdateSheet,
   onUpdateSettings,
   onOpenUsageSettings,
   onOpenBatterySettings,
@@ -218,6 +228,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
+      {/* GitHub Releases Auto-Updater */}
+      <div className="glass-panel rounded-2xl p-4 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ArrowUpCircle className="w-4 h-4 text-indigo-300" />
+            <div>
+              <div className="text-xs font-bold text-zinc-100">Обновления (GitHub Releases)</div>
+              <div className="text-[10.5px] text-zinc-400">
+                Текущая версия: v{updateInfo?.currentVersion || '1.0.2'}
+              </div>
+            </div>
+          </div>
+          <button
+            disabled={checkingUpdate}
+            onClick={() => {
+              hapticTap('light');
+              onCheckUpdates();
+            }}
+            className="px-3 py-1.5 rounded-xl bg-white/[0.07] border border-white/[0.1] text-[11px] font-semibold text-zinc-200 flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+            {checkingUpdate ? 'Проверка...' : 'Проверить'}
+          </button>
+        </div>
+
+        {updateInfo && (
+          <div className="rounded-xl bg-white/[0.04] border border-white/[0.07] px-3 py-2 text-[11px] text-zinc-300 flex items-center justify-between gap-2">
+            <span>
+              {updateInfo.error
+                ? `Ошибка: ${updateInfo.error}`
+                : updateInfo.updateAvailable
+                  ? `Доступна новая версия v${updateInfo.latestVersion}!`
+                  : `Установлена последняя версия (v${updateInfo.currentVersion}).`}
+            </span>
+            {updateInfo.updateAvailable && (
+              <button
+                onClick={() => {
+                  hapticTap('medium');
+                  onOpenUpdateSheet();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-indigo-500 text-white text-[10.5px] font-bold shrink-0"
+              >
+                Обновить
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Testing / Demo Utilities */}
       <div className="glass-card rounded-2xl p-3.5 flex items-center justify-between gap-3">
         <div>
@@ -239,7 +298,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div className="text-center text-[10.5px] text-zinc-600 pt-1">
-        ChronoLens Android v1.0.1 · Device ID: <span className="font-mono">{settings.deviceId}</span>
+        ChronoLens Android v{updateInfo?.currentVersion || '1.0.2'} · Device ID:{' '}
+        <span className="font-mono">{settings.deviceId}</span>
       </div>
     </div>
   );
