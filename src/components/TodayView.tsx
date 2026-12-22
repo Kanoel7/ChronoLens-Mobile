@@ -297,10 +297,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             <span className="text-[15px] font-semibold text-zinc-100">Фокус vs Отвлечения</span>
           </div>
           <button
-            onClick={() => {
-              hapticTap('light');
-              setShowDeepHelp((v) => !v);
-            }}
+            onClick={() => setShowDeepHelp((v) => !v)}
             className="text-zinc-400 hover:text-zinc-200 p-1"
             title="Как считается Deep Work?"
           >
@@ -444,10 +441,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             return (
               <button
                 key={b.hour}
-                onClick={() => {
-                  hapticTap('light');
-                  setSelectedHour(b.hour);
-                }}
+                onClick={() => setSelectedHour(b.hour)}
                 className="flex-1 h-full flex items-end justify-center pb-0.5"
               >
                 {totalPx === 0 ? (

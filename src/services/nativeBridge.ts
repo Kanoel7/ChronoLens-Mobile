@@ -1,5 +1,4 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import {
   ActivityInterval,
   DeviceDayBundle,
@@ -27,6 +26,7 @@ interface ChronoUsageNative {
     minIntervalSec: number;
   }): Promise<{ intervals: Array<Omit<ActivityInterval, 'id'>>; lastEventTs: number }>;
   scheduleBackgroundSync(opts: { intervalMinutes: number }): Promise<{ scheduled: boolean }>;
+  softHaptic(opts: { style: 'light' | 'medium' }): Promise<void>;
 }
 
 interface ChronoDbNative {
@@ -72,12 +72,16 @@ const ChronoNet = registerPlugin<ChronoNetNative>('ChronoNet');
 export const isNativeAndroid = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
+let hapticsEnabledCache = true;
+
+export function setHapticsEnabledCache(enabled: boolean): void {
+  hapticsEnabledCache = enabled;
+}
+
 export async function hapticTap(style: 'light' | 'medium' = 'light'): Promise<void> {
-  if (!isNativeAndroid()) return;
+  if (!isNativeAndroid() || !hapticsEnabledCache) return;
   try {
-    await Haptics.impact({
-      style: style === 'medium' ? ImpactStyle.Medium : ImpactStyle.Light,
-    });
+    await ChronoUsage.softHaptic({ style });
   } catch {
     // ignore
   }
@@ -129,6 +133,8 @@ export function loadSettings(): MobileSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<MobileSettings>;
+      const hapticsOn = parsed.hapticsEnabled ?? true;
+      hapticsEnabledCache = hapticsOn;
       return {
         deviceId: parsed.deviceId || generateDeviceId(),
         deviceName: parsed.deviceName || 'Android Phone',
@@ -141,23 +147,18 @@ export function loadSettings(): MobileSettings {
         chatGptConnected: parsed.chatGptConnected ?? false,
         chatGptEmail: parsed.chatGptEmail ?? null,
         ignoreSystemUi: parsed.ignoreSystemUi ?? true,
+        hapticsEnabled: hapticsOn,
         minIntervalSec: parsed.minIntervalSec ?? 5,
         googleDrive: {
           connected: parsed.googleDrive?.connected ?? false,
           email: parsed.googleDrive?.email ?? null,
           clientId: parsed.googleDrive?.clientId ?? '',
+          clientSecret: parsed.googleDrive?.clientSecret ?? '',
           folderId: parsed.googleDrive?.folderId ?? null,
           lastSyncAt: parsed.googleDrive?.lastSyncAt ?? null,
           wifiOnly: parsed.googleDrive?.wifiOnly ?? true,
           autoSyncEnabled: parsed.googleDrive?.autoSyncEnabled ?? true,
           lastError: parsed.googleDrive?.lastError ?? null,
-        },
-        lanSync: {
-          enabled: parsed.lanSync?.enabled ?? false,
-          hostUrl: parsed.lanSync?.hostUrl ?? '',
-          pairToken: parsed.lanSync?.pairToken ?? '',
-          pcName: parsed.lanSync?.pcName ?? null,
-          lastSyncAt: parsed.lanSync?.lastSyncAt ?? null,
         },
       };
     }
@@ -176,23 +177,18 @@ export function loadSettings(): MobileSettings {
     chatGptConnected: false,
     chatGptEmail: null,
     ignoreSystemUi: true,
+    hapticsEnabled: true,
     minIntervalSec: 5,
     googleDrive: {
       connected: false,
       email: null,
       clientId: '',
+      clientSecret: '',
       folderId: null,
       lastSyncAt: null,
       wifiOnly: true,
       autoSyncEnabled: true,
       lastError: null,
-    },
-    lanSync: {
-      enabled: false,
-      hostUrl: '',
-      pairToken: '',
-      pcName: null,
-      lastSyncAt: null,
     },
   };
   saveSettings(fresh);
@@ -200,6 +196,7 @@ export function loadSettings(): MobileSettings {
 }
 
 export function saveSettings(s: MobileSettings): void {
+  hapticsEnabledCache = s.hapticsEnabled;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
 }
 

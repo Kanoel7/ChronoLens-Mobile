@@ -5,13 +5,13 @@ import {
   ChevronUp,
   Cloud,
   ExternalLink,
+  KeyRound,
   RefreshCw,
-  Wifi,
 } from 'lucide-react';
 import { MobileSettings, SyncResult } from '../types/chronolens';
 import { formatRelativeSync } from '../lib/format';
 import { hapticTap } from '../services/nativeBridge';
-import { parsePairingInput } from '../services/syncProtocol';
+import { parseGoogleCredentialsJson } from '../services/googleDriveSync';
 
 interface SyncSetupViewProps {
   settings: MobileSettings;
@@ -21,7 +21,6 @@ interface SyncSetupViewProps {
   onSignInGoogleDrive: () => void;
   onDisconnectGoogleDrive: () => void;
   onSyncGoogleDrive: () => void;
-  onTestAndSyncLan: (hostUrl?: string, pairToken?: string) => void;
 }
 
 export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
@@ -32,35 +31,29 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
   onSignInGoogleDrive,
   onDisconnectGoogleDrive,
   onSyncGoogleDrive,
-  onTestAndSyncLan,
 }) => {
-  const [pairCodeInput, setPairCodeInput] = useState('');
-  const [pairStatus, setPairStatus] = useState<string | null>(null);
-  const [showGoogleGuide, setShowGoogleGuide] = useState(false);
+  const [showGoogleGuide, setShowGoogleGuide] = useState(!settings.googleDrive.clientId);
+  const [jsonHint, setJsonHint] = useState<string | null>(null);
 
-  const handleApplyPairing = () => {
-    const parsed = parsePairingInput(pairCodeInput);
-    if (!parsed) {
-      setPairStatus('Неверный формат кода. Скопируй ссылку chronolens://pair?... из ChronoLens на ПК.');
+  const handleClientIdChange = (val: string) => {
+    const parsed = parseGoogleCredentialsJson(val);
+    if (parsed?.clientId) {
+      onUpdateSettings({
+        ...settings,
+        googleDrive: {
+          ...settings.googleDrive,
+          clientId: parsed.clientId,
+          clientSecret: parsed.clientSecret || settings.googleDrive.clientSecret,
+        },
+      });
+      setJsonHint('JSON распознан — Client ID и Client Secret заполнены автоматически!');
       return;
     }
-    const next: MobileSettings = {
+    setJsonHint(null);
+    onUpdateSettings({
       ...settings,
-      googleDrive: parsed.googleClientId
-        ? { ...settings.googleDrive, clientId: parsed.googleClientId }
-        : settings.googleDrive,
-      lanSync: {
-        ...settings.lanSync,
-        enabled: true,
-        hostUrl: parsed.hostUrl,
-        pairToken: parsed.pairToken,
-        pcName: parsed.pcName,
-      },
-    };
-    onUpdateSettings(next);
-    setPairCodeInput('');
-    setPairStatus(`Привязано к ${parsed.pcName}! Идёт обмен...`);
-    onTestAndSyncLan(parsed.hostUrl, parsed.pairToken);
+      googleDrive: { ...settings.googleDrive, clientId: val },
+    });
   };
 
   return (
@@ -80,94 +73,25 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
         </div>
       )}
 
-      {/* 1. Direct Wi-Fi LAN Sync (Recommended fastest start!) */}
-      <div className="glass-panel rounded-2xl p-4 flex flex-col gap-3">
+      {/* Google Drive Cloud Sync (24/7) */}
+      <div className="glass-card-accent rounded-2xl p-4 flex flex-col gap-3.5">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500/20 border border-emerald-400/35 flex items-center justify-center shrink-0">
-              <Wifi className="w-5 h-5 text-emerald-300" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-zinc-100">Прямой Wi-Fi Sync с ПК</div>
-              <div className="text-xs text-zinc-400">
-                Самый простой способ — без облака и регистраций
-              </div>
-            </div>
-          </div>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold shrink-0">
-            30 сек
-          </span>
-        </div>
-
-        <ol className="text-xs text-zinc-300 space-y-1 bg-white/[0.03] rounded-xl p-3 border border-white/[0.06]">
-          <li>1. На ПК открой <strong>ChronoLens → Settings → Mobile Sync</strong>.</li>
-          <li>2. Нажми <strong>Copy Code</strong> и перешли строку себе на телефон.</li>
-          <li>3. Вставь её ниже и нажми кнопку синхронизации.</li>
-        </ol>
-
-        <input
-          type="text"
-          value={pairCodeInput}
-          onChange={(e) => setPairCodeInput(e.target.value)}
-          placeholder="Вставь chronolens://pair?..."
-          className="px-3.5 py-2.5 rounded-xl bg-white/[0.06] border border-white/[0.1] text-xs text-zinc-100 outline-none focus:border-emerald-400 font-mono"
-        />
-
-        {settings.lanSync.hostUrl && (
-          <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-            <span>
-              ПК: <strong className="text-zinc-200">{settings.lanSync.pcName || settings.lanSync.hostUrl}</strong>
-            </span>
-            <span>{formatRelativeSync(settings.lanSync.lastSyncAt)}</span>
-          </div>
-        )}
-
-        {pairCodeInput.trim() ? (
-          <button
-            onClick={() => {
-              hapticTap('medium');
-              handleApplyPairing();
-            }}
-            className="w-full py-3 rounded-xl bg-emerald-500 text-[#09090d] text-sm font-bold active:scale-[0.98]"
-          >
-            Привязать и синхронизировать
-          </button>
-        ) : (
-          <button
-            disabled={syncing || !settings.lanSync.hostUrl}
-            onClick={() => {
-              hapticTap('medium');
-              onTestAndSyncLan();
-            }}
-            className="w-full py-3 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-40"
-          >
-            <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-            {settings.lanSync.hostUrl ? 'Синхронизировать по Wi-Fi' : 'Сначала вставь код с ПК выше'}
-          </button>
-        )}
-
-        {pairStatus && <div className="text-xs text-emerald-300">{pairStatus}</div>}
-      </div>
-
-      {/* 2. Google Drive Cloud Sync (with built-in beginner-friendly guide!) */}
-      <div className="glass-card-accent rounded-2xl p-4 flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/25 border border-indigo-400/35 flex items-center justify-center shrink-0">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-500/25 border border-indigo-400/35 flex items-center justify-center shrink-0">
               <Cloud className="w-5 h-5 text-indigo-200" />
             </div>
             <div>
-              <div className="text-sm font-bold text-white">Google Drive Sync (24/7)</div>
-              <div className="text-xs text-zinc-300">
+              <div className="text-[15px] font-bold text-white">Google Drive Sync</div>
+              <div className="text-xs text-zinc-300 mt-0.5">
                 {settings.googleDrive.connected
                   ? settings.googleDrive.email || 'Подключено'
-                  : 'Бесплатно через твой Google Диск'}
+                  : 'Бесплатная 24/7 синхронизация ПК ↔ Android'}
               </div>
             </div>
           </div>
 
           {settings.googleDrive.connected && (
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-300 shrink-0">
               <CheckCircle2 className="w-4 h-4" />
             </span>
           )}
@@ -175,9 +99,13 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
 
         {settings.googleDrive.connected ? (
           <>
-            <div className="text-xs text-zinc-300">
-              Папка <span className="font-mono text-white">ChronoLens/</span> ·{' '}
-              {formatRelativeSync(settings.googleDrive.lastSyncAt)}
+            <div className="rounded-xl bg-black/25 border border-white/[0.08] px-3.5 py-2.5 text-xs text-zinc-300 flex items-center justify-between">
+              <span>
+                Папка <span className="font-mono text-white">ChronoLens/</span>
+              </span>
+              <span className="text-zinc-400">
+                {formatRelativeSync(settings.googleDrive.lastSyncAt)}
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -186,33 +114,30 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
                   hapticTap('medium');
                   onSyncGoogleDrive();
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-indigo-500 text-white text-sm font-semibold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                className="flex-1 py-3 rounded-xl bg-indigo-500 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
               >
                 <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
-                Синхронизировать Drive
+                {syncing ? 'Синхронизация...' : 'Синхронизировать сейчас'}
               </button>
               <button
                 onClick={() => {
                   hapticTap('light');
                   onDisconnectGoogleDrive();
                 }}
-                className="px-3.5 py-2.5 rounded-xl bg-white/[0.08] text-zinc-200 text-xs font-semibold"
+                className="px-4 py-3 rounded-xl bg-white/[0.08] text-zinc-200 text-xs font-semibold"
               >
                 Выйти
               </button>
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-2.5">
-            {/* Collapsible mini-tutorial: where to get Google Client ID */}
+          <div className="flex flex-col gap-3">
+            {/* Collapsible mini-tutorial */}
             <button
-              onClick={() => {
-                hapticTap('light');
-                setShowGoogleGuide((v) => !v);
-              }}
-              className="w-full px-3 py-2 rounded-xl bg-white/[0.06] border border-white/[0.1] flex items-center justify-between text-xs font-semibold text-indigo-100"
+              onClick={() => setShowGoogleGuide((v) => !v)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/[0.1] flex items-center justify-between text-xs font-semibold text-indigo-100"
             >
-              <span>Где взять Google OAuth Client ID? (инструкция за 2 мин)</span>
+              <span>Где взять Client ID и Client Secret? (2 мин)</span>
               {showGoogleGuide ? (
                 <ChevronUp className="w-4 h-4 shrink-0" />
               ) : (
@@ -223,20 +148,20 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
             {showGoogleGuide && (
               <div className="rounded-xl bg-black/35 border border-white/[0.09] p-3.5 text-xs text-zinc-200 space-y-2 leading-relaxed">
                 <p className="text-zinc-400">
-                  Это НЕ приложение Google Authenticator — это бесплатный ключ доступа к твоему личному Google Диску (Google требует его у всех open-source приложений без платного сервера):
+                  Это бесплатный личный ключ для твоего Google Диска (не Google Authenticator). Один и тот же ключ работает сразу и на телефоне, и на ПК:
                 </p>
                 <ol className="space-y-1.5 list-decimal list-inside">
-                  <li>Открой <strong>Google Cloud Console</strong> (кнопка ниже) и создай новый проект (например, <span className="font-mono">ChronoLens</span>).</li>
-                  <li>В меню <strong>APIs & Services → Library</strong> найди <strong>Google Drive API</strong> и нажми <strong>Enable</strong>.</li>
+                  <li>Открой <strong>Google Cloud Console</strong> и создай проект (например, <span className="font-mono">ChronoLens</span>).</li>
+                  <li>В <strong>APIs &amp; Services → Library</strong> найди <strong>Google Drive API</strong> и нажми <strong>Enable</strong>.</li>
                   <li>В <strong>OAuth consent screen</strong> выбери <strong>External</strong> и добавь свой Gmail в <strong>Test users</strong>.</li>
-                  <li>В <strong>Credentials → Create Credentials → OAuth client ID</strong> выбери тип <strong>Desktop app</strong> и скопируй длинный <strong>Client ID</strong> (заканчивается на <span className="font-mono">.apps.googleusercontent.com</span>).</li>
-                  <li>Вставь этот же ID сюда и в ChronoLens на ПК (если вставишь на ПК, он даже передастся сюда сам через код Wi-Fi спаривания!).</li>
+                  <li>В <strong>Credentials → Create Credentials → OAuth client ID</strong> выбери тип <strong>Desktop app</strong>.</li>
+                  <li>Скопируй <strong>Client ID</strong> и <strong>Client Secret</strong> (или просто вставь содержимое скачанного JSON в первое поле).</li>
                 </ol>
                 <a
                   href="https://console.cloud.google.com/apis/credentials"
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-500/25 border border-indigo-400/35 text-indigo-100 font-semibold"
+                  className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/25 border border-indigo-400/35 text-indigo-100 font-semibold"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   Открыть Google Cloud Console
@@ -245,32 +170,59 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
             )}
 
             <label className="flex flex-col gap-1.5 text-xs text-zinc-200">
-              Google OAuth Client ID
+              <span>Google OAuth Client ID (или вставь весь JSON)</span>
               <input
                 type="text"
                 value={settings.googleDrive.clientId}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    ...settings,
-                    googleDrive: { ...settings.googleDrive, clientId: e.target.value },
-                  })
-                }
+                onChange={(e) => handleClientIdChange(e.target.value)}
                 placeholder="1234567890-xxxx.apps.googleusercontent.com"
                 className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.12] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
               />
             </label>
 
+            <label className="flex flex-col gap-1.5 text-xs text-zinc-200">
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-indigo-300" />
+                Google Client Secret (для Desktop app ключа)
+              </span>
+              <input
+                type="password"
+                value={settings.googleDrive.clientSecret}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    googleDrive: { ...settings.googleDrive, clientSecret: e.target.value },
+                  })
+                }
+                placeholder="GOCSPX-..."
+                className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.12] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
+              />
+            </label>
+
+            {jsonHint && (
+              <div className="text-xs text-emerald-300 px-1">{jsonHint}</div>
+            )}
+
             <button
+              disabled={syncing || !settings.googleDrive.clientId.trim()}
               onClick={() => {
                 hapticTap('medium');
                 onSignInGoogleDrive();
               }}
-              className="w-full py-3 rounded-xl bg-indigo-500 text-white text-sm font-bold active:scale-[0.98]"
+              className="w-full py-3 rounded-xl bg-indigo-500 text-white text-sm font-bold active:scale-[0.98] disabled:opacity-45"
             >
               Войти через Google
             </button>
           </div>
         )}
+      </div>
+
+      {/* Info note */}
+      <div className="glass-card rounded-2xl p-3.5 text-xs text-zinc-400 leading-relaxed">
+        Все файлы хранятся только в твоём личном Google Диске в папке{' '}
+        <span className="font-mono text-zinc-200">ChronoLens/</span>. Введи те же{' '}
+        <strong className="text-zinc-200">Client ID</strong> и{' '}
+        <strong className="text-zinc-200">Client Secret</strong> в ChronoLens на компьютере, чтобы видеть статистику ПК и телефона вместе.
       </div>
     </div>
   );

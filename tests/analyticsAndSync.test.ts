@@ -14,8 +14,8 @@ import {
   dayBundleFilename,
   mergeDayBundleInMemory,
   parseDayBundleFilename,
-  parsePairingInput,
 } from '../src/services/syncProtocol';
+import { parseGoogleCredentialsJson } from '../src/services/googleDriveSync';
 import { createSyntheticDemoData } from '../src/services/nativeBridge';
 import { compareSemver } from '../src/services/updateService';
 import { formatDateStr, resolveAppBrandColor, shiftDateStr } from '../src/lib/format';
@@ -117,13 +117,17 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
     expect(second.merged.length).toBe(first.merged.length);
   });
 
-  it('parses LAN pairing URIs and matches Cyrillic/Latin search + auto-tag rules', () => {
-    const parsed = parsePairingInput(
-      'chronolens://pair?url=http%3A%2F%2F192.168.1.42%3A43821&token=abc123&name=MyPC'
+  it('parses Google Cloud OAuth credentials JSON and matches Cyrillic/Latin search + auto-tag rules', () => {
+    const parsed = parseGoogleCredentialsJson(
+      JSON.stringify({
+        installed: {
+          client_id: '123456-abc.apps.googleusercontent.com',
+          client_secret: 'GOCSPX-test-secret',
+        },
+      })
     );
-    expect(parsed?.hostUrl).toBe('http://192.168.1.42:43821');
-    expect(parsed?.pairToken).toBe('abc123');
-    expect(parsed?.pcName).toBe('MyPC');
+    expect(parsed?.clientId).toBe('123456-abc.apps.googleusercontent.com');
+    expect(parsed?.clientSecret).toBe('GOCSPX-test-secret');
 
     const searchRes = searchActivities(
       { query: 'обед', tracks: ['tag'] },
@@ -207,9 +211,10 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
     expect(merged[0].endTs - merged[0].startTs).toBe(120_000);
   });
 
-  it('assigns iconic brand colors (YouTube red, Telegram blue) and computes Deep Work vs Leisure %', () => {
+  it('assigns iconic brand colors (YouTube red, Telegram blue, Maps green) and computes Deep Work vs Leisure %', () => {
     expect(resolveAppBrandColor('YouTube', 'com.google.android.youtube', '#fbbf24')).toBe('#ef4444');
     expect(resolveAppBrandColor('Telegram', 'org.telegram.messenger', '#fbbf24')).toBe('#38bdf8');
+    expect(resolveAppBrandColor('Карты', 'com.google.android.apps.maps', '#c084fc')).toBe('#22c55e');
 
     const allDay = computeDayTimeline(today, demo.activities, demo.tags, 'all', demo.devices, 'tag');
     expect(allDay.deepWorkPct).toBeGreaterThan(30);

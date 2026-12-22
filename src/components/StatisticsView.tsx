@@ -93,7 +93,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   const activeBucket = bucketStacks[activeIdx] || null;
 
   const toggleTag = (name: string) => {
-    hapticTap('light');
     setHiddenTags((prev) => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
@@ -241,10 +240,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
                 return (
                   <button
                     key={b.key}
-                    onClick={() => {
-                      hapticTap('light');
-                      setSelectedBucket(idx);
-                    }}
+                    onClick={() => setSelectedBucket(idx)}
                     className="flex-1 min-w-0 h-full flex items-end justify-center pb-0.5"
                   >
                     {totalPx === 0 ? (

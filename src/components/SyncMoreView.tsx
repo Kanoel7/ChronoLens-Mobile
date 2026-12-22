@@ -34,9 +34,7 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
   onOpenSubView,
 }) => {
   const driveConnected = settings.googleDrive.connected;
-  const lanConnected = Boolean(settings.lanSync.hostUrl && settings.lanSync.pairToken);
-  const anySync = driveConnected || lanConnected;
-  const lastSync = settings.googleDrive.lastSyncAt || settings.lanSync.lastSyncAt;
+  const lastSync = settings.googleDrive.lastSyncAt;
 
   return (
     <div className="flex flex-col gap-4 pb-28">
@@ -71,7 +69,7 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
-              anySync
+              driveConnected
                 ? 'bg-emerald-500/18 border-emerald-400/35 text-emerald-300'
                 : 'bg-indigo-500/18 border-indigo-400/35 text-indigo-300'
             }`}
@@ -81,14 +79,14 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
           <div className="min-w-0">
             <div className="text-sm font-bold text-zinc-100 truncate">{settings.deviceName}</div>
             <div className="text-xs text-zinc-400 truncate mt-0.5">
-              {anySync
-                ? `${driveConnected ? 'Google Drive' : 'Wi-Fi ПК'} · ${formatRelativeSync(lastSync)}`
-                : 'Синхронизация с ПК не настроена'}
+              {driveConnected
+                ? `Google Drive · ${formatRelativeSync(lastSync)}`
+                : 'Google Drive не подключён'}
             </div>
           </div>
         </div>
 
-        {anySync ? (
+        {driveConnected ? (
           <button
             disabled={syncing}
             onClick={() => {
@@ -108,7 +106,7 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
             }}
             className="px-3.5 py-2 rounded-xl bg-indigo-500 text-white text-xs font-bold shrink-0 active:scale-95"
           >
-            Связать
+            Подключить
           </button>
         )}
       </div>
@@ -123,11 +121,11 @@ export const SyncMoreView: React.FC<SyncMoreViewProps> = ({
           className="glass-card rounded-2xl p-4 text-left flex flex-col gap-3 active:scale-[0.97] transition-transform"
         >
           <div className="w-10 h-10 rounded-xl bg-emerald-500/18 border border-emerald-400/30 flex items-center justify-center text-emerald-300">
-            <RefreshCw className="w-5 h-5" />
+            <Cloud className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-[15px] font-bold text-zinc-100">Синхронизация</div>
-            <div className="text-xs text-zinc-400 mt-0.5">Wi-Fi с ПК и Google Drive</div>
+            <div className="text-[15px] font-bold text-zinc-100">Google Drive</div>
+            <div className="text-xs text-zinc-400 mt-0.5">Облачная синхронизация</div>
           </div>
         </button>
 

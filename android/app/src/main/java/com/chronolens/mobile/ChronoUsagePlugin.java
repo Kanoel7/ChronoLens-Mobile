@@ -7,6 +7,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.HapticFeedbackConstants;
+import android.view.View;
 
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.PeriodicWorkRequest;
@@ -124,5 +126,28 @@ public class ChronoUsagePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("WorkManager error: " + e.getMessage());
         }
+    }
+
+    @PluginMethod
+    public void softHaptic(PluginCall call) {
+        String style = call.getString("style", "light");
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    View view = getActivity().getWindow().getDecorView();
+                    if (view != null) {
+                        int feedback;
+                        if ("medium".equals(style) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            feedback = HapticFeedbackConstants.CONTEXT_CLICK;
+                        } else {
+                            feedback = HapticFeedbackConstants.CLOCK_TICK;
+                        }
+                        view.performHapticFeedback(feedback);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+        }
+        call.resolve();
     }
 }

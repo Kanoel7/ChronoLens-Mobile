@@ -197,10 +197,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             return (
               <button
                 key={slot.hour}
-                onClick={() => {
-                  hapticTap('light');
-                  setSelectedHour(slot.hour);
-                }}
+                onClick={() => setSelectedHour(slot.hour)}
                 className="flex-1 h-full flex items-end justify-center pb-0.5"
               >
                 {totalPx === 0 ? (

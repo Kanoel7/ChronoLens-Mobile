@@ -82,7 +82,7 @@ public class ChronoUsageHarvester {
         return SOFT_PALETTE[idx];
     }
 
-    private static String resolveBrandColor(String appName, String pkg) {
+    public static String resolveBrandColor(String appName, String pkg) {
         String hay = ((appName != null ? appName : "") + " " + (pkg != null ? pkg : "")).toLowerCase();
         if (hay.contains("youtube")) return "#ef4444";
         if (hay.contains("telegram")) return "#38bdf8";
@@ -94,19 +94,29 @@ public class ChronoUsageHarvester {
         if (hay.contains("netflix")) return "#dc2626";
         if (hay.contains("twitch")) return "#a855f7";
         if (hay.contains("reddit")) return "#f97316";
+        if (hay.contains("maps") || hay.contains("карты") || hay.contains("2gis") || hay.contains("2гис") || hay.contains("waze") || hay.contains("navigator") || hay.contains("навигатор")) return "#22c55e";
         if (hay.contains("chrome")) return "#f59e0b";
         if (hay.contains("firefox")) return "#fb923c";
-        if (hay.contains("gmail")) return "#f87171";
+        if (hay.contains("gmail") || hay.contains("mail")) return "#f87171";
         if (hay.contains("vending") || hay.contains("google play")) return "#10b981";
         if (hay.contains("openai") || hay.contains("chatgpt")) return "#10b981";
         if (hay.contains("t3 code") || hay.contains("chronolens")) return "#818cf8";
+        if (hay.contains("drive") || hay.contains("диск")) return "#38bdf8";
+        if (hay.contains("calendar") || hay.contains("календар")) return "#60a5fa";
+        if (hay.contains("keep") || hay.contains("заметк") || hay.contains("notes")) return "#fbbf24";
+        if (hay.contains("translate") || hay.contains("перевод")) return "#60a5fa";
+        if (hay.contains("phone") || hay.contains("dialer") || hay.contains("телефон")) return "#22c55e";
+        if (hay.contains("gallery") || hay.contains("photos") || hay.contains("галерея") || hay.contains("фото")) return "#fbbf24";
+        if (hay.contains("camera") || hay.contains("камера")) return "#38bdf8";
+        if (hay.contains("clock") || hay.contains("часы")) return "#60a5fa";
+        if (hay.contains("settings") || hay.contains("настройк")) return "#94a3b8";
         return null;
     }
 
     /**
      * Automatically samples the installed app's launcher icon to extract its dominant vibrant color.
      */
-    private static String extractIconDominantColor(PackageManager pm, Map<String, String> colorCache, String pkg, String appName) {
+    public static String extractIconDominantColor(PackageManager pm, Map<String, String> colorCache, String pkg, String appName) {
         if (colorCache.containsKey(pkg)) return colorCache.get(pkg);
         String brand = resolveBrandColor(appName, pkg);
         if (brand != null) {

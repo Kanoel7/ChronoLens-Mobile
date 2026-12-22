@@ -119,6 +119,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="accent-indigo-500 w-4 h-4"
           />
         </label>
+
+        <label className="flex items-center justify-between text-xs text-zinc-300 pt-0.5">
+          <span>Мягкий тактильный отклик (вибрация)</span>
+          <input
+            type="checkbox"
+            checked={settings.hapticsEnabled}
+            onChange={(e) =>
+              onUpdateSettings({ ...settings, hapticsEnabled: e.target.checked })
+            }
+            className="accent-indigo-500 w-4 h-4"
+          />
+        </label>
       </div>
 
       {/* AI Configuration */}
@@ -236,7 +248,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <div className="text-sm font-bold text-zinc-100">Обновления (GitHub Releases)</div>
               <div className="text-xs text-zinc-400">
-                Текущая версия: v{updateInfo?.currentVersion || '1.0.4'}
+                Текущая версия: v{updateInfo?.currentVersion || '1.0.5'}
               </div>
             </div>
           </div>
@@ -298,7 +310,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div className="text-center text-xs text-zinc-500 pt-1">
-        ChronoLens Android v{updateInfo?.currentVersion || '1.0.4'} · Device ID:{' '}
+        ChronoLens Android v{updateInfo?.currentVersion || '1.0.5'} · Device ID:{' '}
         <span className="font-mono">{settings.deviceId}</span>
       </div>
     </div>

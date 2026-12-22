@@ -32,7 +32,6 @@ import {
   signInGoogleDrive,
   syncWithGoogleDrive,
 } from './services/googleDriveSync';
-import { syncWithDesktopLan } from './services/lanSync';
 import {
   generatePeriodRecap,
   recordAiCorrection,
@@ -264,66 +263,55 @@ export default function App() {
     }
   };
 
-  const handleSyncLan = async (overrideUrl?: string, overrideToken?: string) => {
-    const effective: MobileSettings =
-      overrideUrl && overrideToken
-        ? {
-            ...settings,
-            lanSync: {
-              ...settings.lanSync,
-              enabled: true,
-              hostUrl: overrideUrl,
-              pairToken: overrideToken,
-            },
-          }
-        : settings;
+  const handleSignInDrive = async () => {
     setSyncing(true);
     try {
-      const res = await syncWithDesktopLan({
-        settings: effective,
-        activities,
-        tags,
-        rules,
-        onImportBundle: (b) => chronoBridge.importDeviceDayBundle(effective.deviceId, b),
-        onImportTagsRules: (tr) => chronoBridge.importTagsRules(effective.deviceId, tr),
-      });
-      setLastSyncResult(res);
-      if (res.ok) {
-        updateSettings({
-          ...effective,
-          lanSync: { ...effective.lanSync, enabled: true, lastSyncAt: res.syncedAt },
+      const r = await signInGoogleDrive(
+        settings.googleDrive.clientId,
+        settings.googleDrive.clientSecret
+      );
+      if (r.ok) {
+        const next: MobileSettings = {
+          ...settings,
+          googleDrive: {
+            ...settings.googleDrive,
+            connected: true,
+            email: r.email ?? null,
+            lastError: null,
+          },
+        };
+        updateSettings(next);
+        setLastSyncResult(null);
+        // Immediately run first sync so user sees PC/Android data right away
+        const syncRes = await syncWithGoogleDrive({
+          settings: next,
+          activities,
+          tags,
+          rules,
+          onImportBundle: (b) => chronoBridge.importDeviceDayBundle(next.deviceId, b),
+          onImportTagsRules: (tr) => chronoBridge.importTagsRules(next.deviceId, tr),
         });
-        await refreshData(effective);
+        setLastSyncResult(syncRes);
+        if (syncRes.ok) {
+          updateSettings({
+            ...next,
+            googleDrive: { ...next.googleDrive, lastSyncAt: syncRes.syncedAt, lastError: null },
+          });
+          await refreshData(next);
+        }
+      } else {
+        setLastSyncResult({
+          ok: false,
+          uploadedDays: 0,
+          downloadedDays: 0,
+          importedIntervals: 0,
+          devicesFound: 1,
+          syncedAt: new Date().toISOString(),
+          error: r.error,
+        });
       }
     } finally {
       setSyncing(false);
-    }
-  };
-
-  const handleSignInDrive = async () => {
-    const r = await signInGoogleDrive(settings.googleDrive.clientId);
-    if (r.ok) {
-      const next: MobileSettings = {
-        ...settings,
-        googleDrive: {
-          ...settings.googleDrive,
-          connected: true,
-          email: r.email ?? null,
-          lastError: null,
-        },
-      };
-      updateSettings(next);
-      setLastSyncResult(null);
-    } else {
-      setLastSyncResult({
-        ok: false,
-        uploadedDays: 0,
-        downloadedDays: 0,
-        importedIntervals: 0,
-        devicesFound: 1,
-        syncedAt: new Date().toISOString(),
-        error: r.error,
-      });
     }
   };
 
@@ -388,9 +376,7 @@ export default function App() {
             ? 'Настройки'
             : null;
 
-  const syncConnected =
-    settings.googleDrive.connected ||
-    Boolean(settings.lanSync.hostUrl && settings.lanSync.pairToken);
+  const syncConnected = settings.googleDrive.connected;
 
   return (
     <div className="app-canvas h-full w-full flex flex-col overflow-hidden text-zinc-100">
@@ -433,7 +419,6 @@ export default function App() {
                     });
                   }}
                   onSyncGoogleDrive={handleSyncDrive}
-                  onTestAndSyncLan={handleSyncLan}
                 />
               ) : subView === 'tags' ? (
                 <TagsView
@@ -585,7 +570,6 @@ export default function App() {
                   updateInfo={updateInfo}
                   onQuickSync={() => {
                     if (settings.googleDrive.connected) void handleSyncDrive();
-                    else if (settings.lanSync.hostUrl) void handleSyncLan();
                     else setSubView('sync-setup');
                   }}
                   onOpenUpdateSheet={() => setUpdateSheetOpen(true)}

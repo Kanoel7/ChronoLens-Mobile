@@ -35,6 +35,7 @@ export const BRAND_COLOR_RULES: Array<{ match: RegExp; color: string }> = [
   { match: /netflix/i, color: '#dc2626' },           // Netflix Red
   { match: /twitch/i, color: '#a855f7' },            // Twitch Purple
   { match: /reddit/i, color: '#f97316' },            // Reddit Orange
+  { match: /maps|карты|2gis|2гис|waze|navigator|навигатор/i, color: '#22c55e' }, // Google Maps Green
   { match: /vkontakte|\bvk\b|com\.vkontakte/i, color: '#3b82f6' },
   { match: /chrome|chromium/i, color: '#f59e0b' },   // Chrome Amber
   { match: /firefox/i, color: '#fb923c' },           // Firefox Orange
@@ -47,11 +48,17 @@ export const BRAND_COLOR_RULES: Array<{ match: RegExp; color: string }> = [
   { match: /chatgpt|openai/i, color: '#10b981' },
   { match: /t3 code|chronolens/i, color: '#818cf8' },
   { match: /unreal/i, color: '#60a5fa' },
+  { match: /google drive|диск/i, color: '#38bdf8' },
+  { match: /calendar|календар/i, color: '#60a5fa' },
+  { match: /keep|notes|заметк/i, color: '#fbbf24' },
+  { match: /translate|перевод/i, color: '#60a5fa' },
   { match: /threads/i, color: '#a1a1aa' },
   { match: /twitter|\bx\b/i, color: '#94a3b8' },
   { match: /телефон|phone|dialer|звонк/i, color: '#22c55e' },
   { match: /камера|camera/i, color: '#38bdf8' },
   { match: /галерея|gallery|photos|фото/i, color: '#fbbf24' },
+  { match: /часы|clock/i, color: '#60a5fa' },
+  { match: /настройк|settings/i, color: '#94a3b8' },
 ];
 
 export function resolveAppBrandColor(

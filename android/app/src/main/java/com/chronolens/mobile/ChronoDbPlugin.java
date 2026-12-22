@@ -13,12 +13,18 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "ChronoDb")
 public class ChronoDbPlugin extends Plugin {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private volatile boolean colorsRefreshed = false;
 
     @PluginMethod
     public void loadAllData(PluginCall call) {
         executor.execute(() -> {
             try {
-                JSObject data = ChronoDbHelper.getInstance(getContext()).loadAllAsJSObject();
+                ChronoDbHelper helper = ChronoDbHelper.getInstance(getContext());
+                if (!colorsRefreshed) {
+                    colorsRefreshed = true;
+                    helper.refreshInstalledAppColors(getContext());
+                }
+                JSObject data = helper.loadAllAsJSObject();
                 call.resolve(data);
             } catch (Exception e) {
                 call.reject("DB load failed: " + e.getMessage());

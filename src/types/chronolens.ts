@@ -227,19 +227,12 @@ export interface GoogleDriveStatus {
   connected: boolean;
   email: string | null;
   clientId: string;
+  clientSecret: string;
   folderId: string | null;
   lastSyncAt: string | null;
   wifiOnly: boolean;
   autoSyncEnabled: boolean;
   lastError: string | null;
-}
-
-export interface LanSyncConfig {
-  enabled: boolean;
-  hostUrl: string; // e.g. http://192.168.1.42:43821
-  pairToken: string;
-  pcName: string | null;
-  lastSyncAt: string | null;
 }
 
 export interface MobileSettings {
@@ -254,9 +247,9 @@ export interface MobileSettings {
   chatGptConnected: boolean;
   chatGptEmail: string | null;
   ignoreSystemUi: boolean;
+  hapticsEnabled: boolean;
   minIntervalSec: number;
   googleDrive: GoogleDriveStatus;
-  lanSync: LanSyncConfig;
 }
 
 // ---- Conflict-free ChronoLensSync v1 protocol (shared with Desktop) ----

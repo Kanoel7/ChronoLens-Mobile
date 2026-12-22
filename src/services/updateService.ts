@@ -4,7 +4,7 @@ import { isNativeAndroid, nativeHttp } from './nativeBridge';
 const GITHUB_REPO = 'Kanoel7/ChronoLens-Mobile';
 const LATEST_RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const LAST_CHECK_KEY = 'chronolens_mobile_last_update_check_ts';
-export const FALLBACK_APP_VERSION = '1.0.4';
+export const FALLBACK_APP_VERSION = '1.0.5';
 
 export interface MobileUpdateInfo {
   ok: boolean;

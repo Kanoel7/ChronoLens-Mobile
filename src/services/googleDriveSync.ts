@@ -73,14 +73,42 @@ async function sha256Base64Url(plain: string): Promise<string> {
     .replace(/=+$/, '');
 }
 
+export function parseGoogleCredentialsJson(raw: string): {
+  clientId?: string;
+  clientSecret?: string;
+} | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      installed?: { client_id?: string; client_secret?: string };
+      web?: { client_id?: string; client_secret?: string };
+      client_id?: string;
+      client_secret?: string;
+    };
+    const root = parsed.installed || parsed.web || parsed;
+    if (root.client_id || root.client_secret) {
+      return {
+        clientId: root.client_id?.trim(),
+        clientSecret: root.client_secret?.trim(),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function signInGoogleDrive(
-  clientId: string
+  clientId: string,
+  clientSecret = ''
 ): Promise<{ ok: boolean; email?: string | null; error?: string }> {
   const trimmedId = clientId.trim();
+  const trimmedSecret = clientSecret.trim();
   if (!trimmedId) {
     return {
       ok: false,
-      error: 'Укажи Google OAuth Client ID (Desktop/Android) в настройках Google Drive Sync.',
+      error: 'Укажи Google OAuth Client ID (Desktop app) в настройках Google Drive Sync.',
     };
   }
 
@@ -115,22 +143,32 @@ export async function signInGoogleDrive(
       return { ok: false, error: 'Неверный OAuth state' };
     }
 
-    const body = new URLSearchParams({
+    const tokenParams = new URLSearchParams({
       client_id: trimmedId,
       code: callback.code,
       code_verifier: verifier,
       grant_type: 'authorization_code',
       redirect_uri: OAUTH_REDIRECT,
-    }).toString();
+    });
+    if (trimmedSecret) {
+      tokenParams.set('client_secret', trimmedSecret);
+    }
 
     const tokenRes = await nativeHttp({
       url: GOOGLE_TOKEN_URL,
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
+      body: tokenParams.toString(),
     });
 
     if (tokenRes.status < 200 || tokenRes.status >= 300) {
+      if (tokenRes.body.includes('client_secret is missing')) {
+        return {
+          ok: false,
+          error:
+            'Google требует Client Secret для Desktop-ключа. Скопируй Client Secret (GOCSPX-...) из Google Cloud Console и вставь в поле ниже.',
+        };
+      }
       return {
         ok: false,
         error: `Google token error (${tokenRes.status}): ${tokenRes.body.slice(0, 180)}`,
@@ -171,7 +209,7 @@ export async function signInGoogleDrive(
   }
 }
 
-async function getValidAccessToken(clientId: string): Promise<string> {
+async function getValidAccessToken(clientId: string, clientSecret = ''): Promise<string> {
   const tokens = loadGoogleTokens();
   if (!tokens) throw new Error('Google Drive не подключён');
   if (Date.now() < tokens.expiresAt - 60_000) {
@@ -181,17 +219,20 @@ async function getValidAccessToken(clientId: string): Promise<string> {
     throw new Error('Токен Google истёк — войди снова');
   }
 
-  const body = new URLSearchParams({
-    client_id: clientId,
+  const refreshParams = new URLSearchParams({
+    client_id: clientId.trim(),
     refresh_token: tokens.refreshToken,
     grant_type: 'refresh_token',
-  }).toString();
+  });
+  if (clientSecret.trim()) {
+    refreshParams.set('client_secret', clientSecret.trim());
+  }
 
   const res = await nativeHttp({
     url: GOOGLE_TOKEN_URL,
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body,
+    body: refreshParams.toString(),
   });
 
   if (res.status < 200 || res.status >= 300) {
@@ -342,7 +383,10 @@ export async function syncWithGoogleDrive(params: {
 }): Promise<SyncResult> {
   const nowIso = new Date().toISOString();
   try {
-    const token = await getValidAccessToken(params.settings.googleDrive.clientId);
+    const token = await getValidAccessToken(
+      params.settings.googleDrive.clientId,
+      params.settings.googleDrive.clientSecret
+    );
     const folderId = await ensureSyncFolder(token);
     const files = await listFolderFiles(token, folderId);
     const byName = new Map(files.map((f) => [f.name, f]));

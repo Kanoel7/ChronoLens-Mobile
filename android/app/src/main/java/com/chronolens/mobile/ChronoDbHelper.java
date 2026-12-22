@@ -2,6 +2,7 @@ package com.chronolens.mobile;
 
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
@@ -475,5 +476,41 @@ public class ChronoDbHelper extends SQLiteOpenHelper {
         cv.put("platform", d.optString("platform", "android"));
         cv.put("last_sync_at", d.optString("lastSyncAt", nowIso()));
         db.insertWithOnConflict("devices", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public synchronized void refreshInstalledAppColors(Context ctx) {
+        SQLiteDatabase db = getWritableDatabase();
+        PackageManager pm = ctx.getPackageManager();
+        Map<String, String> cache = new HashMap<>();
+        Map<String, String> updates = new HashMap<>();
+        try (Cursor c = db.rawQuery(
+            "SELECT DISTINCT process_name, name FROM activities WHERE track = 'app' AND process_name IS NOT NULL AND process_name != ''",
+            null
+        )) {
+            while (c.moveToNext()) {
+                String pkg = c.getString(0);
+                String name = c.getString(1);
+                if (pkg == null || pkg.isEmpty()) continue;
+                String color = ChronoUsageHarvester.extractIconDominantColor(pm, cache, pkg, name != null ? name : pkg);
+                if (color != null && !color.isEmpty()) {
+                    updates.put(pkg, color);
+                }
+            }
+        } catch (Exception ignored) {
+            return;
+        }
+        if (updates.isEmpty()) return;
+        db.beginTransaction();
+        try {
+            ContentValues cv = new ContentValues();
+            for (Map.Entry<String, String> entry : updates.entrySet()) {
+                cv.clear();
+                cv.put("color", entry.getValue());
+                db.update("activities", cv, "track = 'app' AND process_name = ?", new String[]{entry.getKey()});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 }
