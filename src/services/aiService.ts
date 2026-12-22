@@ -1,10 +1,12 @@
 import {
   ActivityInterval,
+  AiCorrectionRecord,
   AiTagRunResult,
   DayTimelineData,
   MobileSettings,
   PeriodRecapResult,
   TagDefinition,
+  TagRule,
 } from '../types/chronolens';
 import { formatDuration, formatTime, hashColor } from '../lib/format';
 import { nativeHttp, startLoopbackOAuth } from './nativeBridge';
@@ -16,6 +18,105 @@ const CODEX_RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses';
 const CHATGPT_OAUTH_PORT = 1455;
 const CHATGPT_REDIRECT_URI = `http://localhost:${CHATGPT_OAUTH_PORT}/auth/callback`;
 const CHATGPT_TOKENS_KEY = 'chronolens_chatgpt_tokens_v1';
+const AI_CORRECTIONS_KEY = 'chronolens_ai_corrections_v1';
+
+export function loadAiCorrections(): AiCorrectionRecord[] {
+  try {
+    const raw = localStorage.getItem(AI_CORRECTIONS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AiCorrectionRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAiCorrections(list: AiCorrectionRecord[]): void {
+  try {
+    localStorage.setItem(AI_CORRECTIONS_KEY, JSON.stringify(list.slice(0, 80)));
+  } catch {
+    // ignore storage limits
+  }
+}
+
+export function recordAiCorrection(params: {
+  wrongTag: string;
+  correctTag: string;
+  startTs: number;
+  endTs: number;
+  allActivities: ActivityInterval[];
+  notes?: string | null;
+}): void {
+  const { wrongTag, correctTag, startTs, endTs, allActivities, notes } = params;
+  if (!wrongTag || !correctTag || wrongTag.toLowerCase() === correctTag.toLowerCase()) return;
+
+  const overlappingApps = allActivities
+    .filter((a) => a.track === 'app' && a.endTs > startTs && a.startTs < endTs)
+    .sort((a, b) => (b.endTs - b.startTs) - (a.endTs - a.startTs));
+
+  const appSet = new Set<string>();
+  const titleSet = new Set<string>();
+  for (const a of overlappingApps) {
+    if (appSet.size < 5) appSet.add(a.name);
+    if (a.detail && titleSet.size < 3) {
+      const clean = a.detail.trim().slice(0, 80);
+      if (clean) titleSet.add(clean);
+    }
+  }
+  const apps = Array.from(appSet);
+  if (apps.length === 0) return;
+
+  const appsKey = apps.join(', ').toLowerCase();
+  const list = loadAiCorrections().filter(
+    (c) =>
+      !(
+        c.wrongTag.toLowerCase() === wrongTag.toLowerCase() &&
+        c.correctTag.toLowerCase() === correctTag.toLowerCase() &&
+        c.apps.join(', ').toLowerCase() === appsKey
+      )
+  );
+  list.unshift({
+    wrongTag,
+    correctTag,
+    apps,
+    sampleTitles: Array.from(titleSet),
+    notes: notes ?? null,
+    createdAt: new Date().toISOString(),
+  });
+  saveAiCorrections(list);
+}
+
+export function mergeImportedCorrections(incoming?: AiCorrectionRecord[]): void {
+  if (!incoming || incoming.length === 0) return;
+  const list = loadAiCorrections();
+  const seen = new Set(
+    list.map((c) => `${c.wrongTag.toLowerCase()}|${c.correctTag.toLowerCase()}|${c.apps.join(', ').toLowerCase()}`)
+  );
+  let changed = false;
+  for (const c of incoming) {
+    if (!c.wrongTag || !c.correctTag || !c.apps?.length) continue;
+    const key = `${c.wrongTag.toLowerCase()}|${c.correctTag.toLowerCase()}|${c.apps.join(', ').toLowerCase()}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(c);
+      changed = true;
+    }
+  }
+  if (changed) saveAiCorrections(list);
+}
+
+export function getRelevantAiCorrections(dayAppNames: string[], limit = 15): AiCorrectionRecord[] {
+  const daySet = new Set(dayAppNames.map((n) => n.toLowerCase()));
+  return loadAiCorrections()
+    .map((c, idx) => ({
+      c,
+      idx,
+      overlap: c.apps.reduce((acc, a) => acc + (daySet.has(a.toLowerCase()) ? 1 : 0), 0),
+    }))
+    .sort((a, b) => (b.overlap !== a.overlap ? b.overlap - a.overlap : a.idx - b.idx))
+    .slice(0, limit)
+    .map((x) => x.c);
+}
 
 interface ChatGptTokens {
   accessToken: string;
@@ -275,12 +376,14 @@ export async function runAiAutoTagDay(params: {
   date: string;
   timeline: DayTimelineData;
   tags: TagDefinition[];
+  rules?: TagRule[];
+  allActivities?: ActivityInterval[];
   settings: MobileSettings;
   onCreateBlocks: (
     blocks: Array<Omit<ActivityInterval, 'id'>>
   ) => Promise<void>;
 }): Promise<AiTagRunResult> {
-  const { date, timeline, tags, settings } = params;
+  const { date, timeline, tags, rules = [], allActivities = [], settings } = params;
   if (timeline.apps.length === 0) {
     return { ok: false, date, blocksCreated: 0, modelUsed: settings.aiModel, error: 'Нет активности за этот день' };
   }
@@ -295,17 +398,77 @@ export async function runAiAutoTagDay(params: {
     )
     .join('\n');
 
+  const dayAppNames = timeline.topApps.map((a) => a.name);
+  const corrections = getRelevantAiCorrections(dayAppNames, 15);
+  const correctionsBlock =
+    corrections.length > 0
+      ? [
+          'PAST AI MISTAKES CORRECTED BY THE USER (CRITICAL — NEVER REPEAT THESE):',
+          ...corrections.map(
+            (c) =>
+              `- Apps [${c.apps.join(', ')}]${c.sampleTitles.length ? ` | Titles [${c.sampleTitles.slice(0, 2).join(' / ')}]` : ''} => NEVER tag as "${c.wrongTag}", ALWAYS tag as "${c.correctTag}"`
+          ),
+          '',
+        ].join('\n')
+      : '';
+
+  const ruleLines = rules
+    .filter((r) => r.enabled && (r.matchApp || r.matchTitle || r.matchUrl))
+    .map((r) => {
+      const conds = [
+        r.matchApp && `app contains "${r.matchApp}"`,
+        r.matchTitle && `title contains "${r.matchTitle}"`,
+        r.matchUrl && `URL contains "${r.matchUrl}"`,
+      ].filter(Boolean);
+      return `- ${conds.join(' AND ')} => "${r.tagName || ''}"`;
+    });
+
+  // Historical manual tag examples from recent confirmed manual blocks
+  const manualBlocks = allActivities
+    .filter((a) => a.track === 'tag' && a.source !== 'ai')
+    .sort((a, b) => b.startTs - a.startTs)
+    .slice(0, 35);
+  const exampleMap = new Map<string, Set<string>>();
+  for (const mb of manualBlocks) {
+    const appsInBlock = allActivities
+      .filter((a) => a.track === 'app' && a.endTs > mb.startTs && a.startTs < mb.endTs)
+      .map((a) => a.name);
+    if (appsInBlock.length === 0) continue;
+    if (!exampleMap.has(mb.name)) exampleMap.set(mb.name, new Set());
+    const set = exampleMap.get(mb.name)!;
+    for (const n of appsInBlock) if (set.size < 5) set.add(n);
+  }
+  const examplesBlock =
+    exampleMap.size > 0
+      ? [
+          'User historical tag patterns:',
+          ...Array.from(exampleMap.entries())
+            .slice(0, 12)
+            .map(([tag, appSet]) => `- "${tag}": typical apps [${Array.from(appSet).join(', ')}]`),
+          '',
+        ].join('\n')
+      : '';
+
   const instructions = `You are ChronoLens AI Tagger. Group the user's chronological PC and Android activity into clean, non-overlapping semantic time blocks.
+Strictly obey any user-defined rules and past AI corrections — NEVER repeat a mistake the user already corrected.
 Return ONLY valid JSON:
 {"summary":"1-2 sentence summary","blocks":[{"start":"HH:MM","end":"HH:MM","tag":"TagName","notes":"short note","confidence":0.9}]}
 Prefer existing tags: ${tagNames.join(', ')}. ${settings.aiAllowNewTags ? 'You may invent a concise new tag only if none fit.' : 'Use ONLY existing tags.'}`;
 
+  const userPrompt = [
+    `Date: ${date}`,
+    '',
+    correctionsBlock,
+    examplesBlock,
+    ...(ruleLines.length > 0 ? ['User-defined exact rules (highest priority):', ...ruleLines, ''] : []),
+    'Activity log:',
+    appLines,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   try {
-    const { text, modelUsed } = await callLlm(
-      settings,
-      instructions,
-      `Date: ${date}\nActivity log:\n${appLines}`
-    );
+    const { text, modelUsed } = await callLlm(settings, instructions, userPrompt);
     const parsed = extractJsonObject(text);
     const rawBlocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
     const tagByName = new Map(tags.map((t) => [t.name.toLowerCase(), t]));

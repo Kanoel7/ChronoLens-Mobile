@@ -7,6 +7,7 @@ import {
   TagRule,
   TagsRulesBundle,
 } from '../types/chronolens';
+import { loadAiCorrections } from './aiService';
 import { nativeHttp, startLoopbackOAuth } from './nativeBridge';
 import {
   buildDeviceDayBundle,
@@ -355,8 +356,8 @@ export async function syncWithGoogleDrive(params: {
       }
     }
 
-    // Upload merged tags + rules
-    const localTagsBundle = buildTagsRulesBundle(params.tags, params.rules);
+    // Upload merged tags + rules + AI corrections
+    const localTagsBundle = buildTagsRulesBundle(params.tags, params.rules, loadAiCorrections());
     await uploadJsonFile(
       token,
       folderId,

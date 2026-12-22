@@ -129,6 +129,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 Чтобы ChronoLens автоматически трекал твои Android-приложения (и сразу подтянул
                 последние 7 дней), включи Usage Access для ChronoLens.
               </div>
+              <div className="text-[10px] text-amber-200/65 mt-1 leading-relaxed">
+                Если Android пишет «Доступ запрещён»: зажми иконку ChronoLens → О приложении → ⋮ (или внизу) → «Разрешить ограниченные настройки».
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-2">

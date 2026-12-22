@@ -35,6 +35,7 @@ import {
 import { syncWithDesktopLan } from './services/lanSync';
 import {
   generatePeriodRecap,
+  recordAiCorrection,
   runAiAutoTagDay,
   saveChatGptTokens,
   signInChatGpt,
@@ -305,6 +306,8 @@ export default function App() {
         date: targetDate,
         timeline: tl,
         tags,
+        rules,
+        allActivities: activities,
         settings,
         onCreateBlocks: async (blocks) => {
           for (const b of blocks) {
@@ -556,6 +559,18 @@ export default function App() {
         onClose={() => setSheet((s) => ({ ...s, open: false }))}
         onSave={async (payload) => {
           if (sheet.mode === 'edit' && sheet.block) {
+            const tagChanged =
+              sheet.block.name.toLowerCase() !== payload.tagName.toLowerCase();
+            if (tagChanged && sheet.block.source === 'ai') {
+              recordAiCorrection({
+                wrongTag: sheet.block.name,
+                correctTag: payload.tagName,
+                startTs: payload.startTs,
+                endTs: payload.endTs,
+                allActivities: activities,
+                notes: payload.notes || null,
+              });
+            }
             await chronoBridge.updateTagBlock(settings.deviceId, {
               ...sheet.block,
               name: payload.tagName,
@@ -564,6 +579,7 @@ export default function App() {
               startTs: payload.startTs,
               endTs: payload.endTs,
               detail: payload.notes || null,
+              source: tagChanged ? 'manual' : sheet.block.source,
               isAiUnreviewed: false,
             });
           } else {

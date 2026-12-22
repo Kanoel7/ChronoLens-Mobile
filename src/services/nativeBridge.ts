@@ -12,6 +12,7 @@ import {
 } from '../types/chronolens';
 import { DEFAULT_TAG_PRESETS, formatDateStr, hashColor, shiftDateStr } from '../lib/format';
 import { mergeDayBundleInMemory } from './syncProtocol';
+import { mergeImportedCorrections } from './aiService';
 
 // ---- Native Capacitor Plugin Contracts ----
 
@@ -566,6 +567,7 @@ export const chronoBridge = {
   },
 
   async importTagsRules(deviceId: string, bundle: TagsRulesBundle): Promise<void> {
+    mergeImportedCorrections(bundle.corrections);
     if (isNativeAndroid()) {
       await ChronoDb.importTagsRules({ bundleJson: JSON.stringify(bundle) });
       return;

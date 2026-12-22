@@ -239,7 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div className="text-center text-[10.5px] text-zinc-600 pt-1">
-        ChronoLens Android v1.0.0 · Device ID: <span className="font-mono">{settings.deviceId}</span>
+        ChronoLens Android v1.0.1 · Device ID: <span className="font-mono">{settings.deviceId}</span>
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ import {
   TagRule,
   TagsRulesBundle,
 } from '../types/chronolens';
+import { loadAiCorrections } from './aiService';
 import { nativeHttp } from './nativeBridge';
 import {
   buildDeviceDayBundle,
@@ -99,7 +100,7 @@ export async function syncWithDesktopLan(params: {
       deviceId: params.settings.deviceId,
       deviceName: params.settings.deviceName,
       platform: 'android',
-      tagsRules: buildTagsRulesBundle(params.tags, params.rules),
+      tagsRules: buildTagsRulesBundle(params.tags, params.rules, loadAiCorrections()),
       bundles: localBundles,
     };
 

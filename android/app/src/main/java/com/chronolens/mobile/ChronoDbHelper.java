@@ -355,6 +355,7 @@ public class ChronoDbHelper extends SQLiteOpenHelper {
         if (b.isNull("detail")) cv.putNull("detail"); else cv.put("detail", b.optString("detail"));
         if (!b.isNull("color")) cv.put("color", b.optString("color"));
         if (b.isNull("tagId")) cv.putNull("tag_id"); else cv.put("tag_id", b.optLong("tagId"));
+        if (!b.isNull("source")) cv.put("source", b.optString("source"));
         cv.put("is_ai_unreviewed", b.optBoolean("isAiUnreviewed", false) ? 1 : 0);
         db.update("activities", cv, "id = ?", new String[]{String.valueOf(b.optLong("id"))});
     }

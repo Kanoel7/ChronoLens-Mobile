@@ -1,5 +1,6 @@
 import {
   ActivityInterval,
+  AiCorrectionRecord,
   DeviceDayBundle,
   DeviceInfo,
   DevicePlatform,
@@ -73,7 +74,8 @@ export function buildDeviceDayBundle(
 
 export function buildTagsRulesBundle(
   tags: TagDefinition[],
-  rules: TagRule[]
+  rules: TagRule[],
+  corrections: AiCorrectionRecord[] = []
 ): TagsRulesBundle {
   const tagById = new Map(tags.map((t) => [t.id, t.name]));
   return {
@@ -95,6 +97,7 @@ export function buildTagsRulesBundle(
         enabled: r.enabled,
       }))
       .filter((r) => r.tagName.length > 0),
+    corrections: corrections.slice(0, 40),
   };
 }
 
