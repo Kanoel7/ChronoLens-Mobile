@@ -1,6 +1,6 @@
 {
   "name": "chronolens-mobile",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": false,
   "type": "module",
   "description": "ChronoLens Android — Modern obsidian-glass time tracker with AI auto-tagging, UsageStats tracking, and Google Drive / LAN sync with ChronoLens Desktop",

@@ -103,7 +103,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   };
 
   const totalVisibleHours = visibleSeries.reduce((a, s) => a + s.totalHours, 0);
-  const labelStep = bucketStacks.length <= 10 ? 1 : Math.ceil(bucketStacks.length / 7);
 
   return (
     <div className="flex flex-col gap-4 pb-28">
@@ -225,73 +224,87 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
             Нет данных за выбранный период
           </div>
         ) : chartMode === 'bars' ? (
-          <div className="overflow-x-auto no-scrollbar">
+          <div className="w-full">
+            {/* Fixed-baseline bars row — ALL days (7d or 30d) fit 100% on screen with ZERO horizontal scrolling! */}
             <div
-              style={{ minWidth: bucketStacks.length > 10 ? `${bucketStacks.length * 30}px` : '100%' }}
+              className={`h-[144px] flex items-end pt-2 border-b border-white/[0.08] ${
+                bucketStacks.length > 14 ? 'gap-[2px]' : 'gap-1.5'
+              }`}
             >
-              {/* Fixed-baseline bars row */}
-              <div className="h-[144px] flex items-end gap-1.5 pt-2 border-b border-white/[0.08]">
-                {bucketStacks.map((b, idx) => {
-                  const isSel = idx === activeIdx;
-                  const totalPx =
-                    b.total > 0
-                      ? Math.max(5, Math.round((b.total / maxBarHours) * BAR_MAX_PX))
-                      : 0;
-                  const topSegs = b.segments.slice(0, 5);
-                  return (
-                    <button
-                      key={b.key}
-                      onClick={() => {
-                        hapticTap('light');
-                        setSelectedBucket(idx);
-                      }}
-                      className="flex-1 h-full flex items-end justify-center pb-0.5 min-w-[20px]"
-                    >
-                      {totalPx === 0 ? (
-                        <div className="w-full max-w-[26px] h-[3px] rounded-full bg-white/[0.06]" />
-                      ) : (
-                        <div
-                          style={{ height: `${totalPx}px` }}
-                          className={`w-full max-w-[28px] rounded-t-[6px] rounded-b-[2px] overflow-hidden flex flex-col gap-[1.5px] transition-all ${
-                            isSel ? 'scale-[1.06] ring-1 ring-white/70' : 'opacity-92'
-                          }`}
-                        >
-                          {topSegs.map((seg) => (
-                            <div
-                              key={seg.name}
-                              style={{
-                                flexGrow: Math.max(0.1, seg.hours),
-                                flexBasis: 0,
-                                minHeight: '2px',
-                                backgroundColor: seg.color,
-                              }}
-                              className="w-full"
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              {bucketStacks.map((b, idx) => {
+                const isSel = idx === activeIdx;
+                const totalPx =
+                  b.total > 0
+                    ? Math.max(5, Math.round((b.total / maxBarHours) * BAR_MAX_PX))
+                    : 0;
+                const topSegs = b.segments.slice(0, 5);
+                return (
+                  <button
+                    key={b.key}
+                    onClick={() => {
+                      hapticTap('light');
+                      setSelectedBucket(idx);
+                    }}
+                    className="flex-1 min-w-0 h-full flex items-end justify-center pb-0.5"
+                  >
+                    {totalPx === 0 ? (
+                      <div className="w-full max-w-[26px] h-[3px] rounded-full bg-white/[0.06]" />
+                    ) : (
+                      <div
+                        style={{ height: `${totalPx}px` }}
+                        className={`w-full max-w-[28px] rounded-t-[4px] rounded-b-[1.5px] overflow-hidden flex flex-col gap-[1px] transition-all ${
+                          isSel ? 'scale-[1.06] ring-1 ring-white/75' : 'opacity-92'
+                        }`}
+                      >
+                        {topSegs.map((seg) => (
+                          <div
+                            key={seg.name}
+                            style={{
+                              flexGrow: Math.max(0.1, seg.hours),
+                              flexBasis: 0,
+                              minHeight: '2px',
+                              backgroundColor: seg.color,
+                            }}
+                            className="w-full"
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-              {/* Fixed-height labels row */}
-              <div className="flex items-center gap-1.5 h-5 mt-1">
-                {bucketStacks.map((b, idx) => {
-                  const isSel = idx === activeIdx;
-                  const show = idx % labelStep === 0 || isSel;
-                  return (
+            {/* Fixed-height evenly spaced labels row */}
+            <div className="flex items-center justify-between h-5 mt-1.5 px-0.5">
+              {bucketStacks.length <= 10
+                ? bucketStacks.map((b, idx) => (
                     <div
                       key={b.key}
-                      className={`flex-1 min-w-[20px] text-center text-[11px] leading-5 tabular-nums truncate ${
-                        isSel ? 'text-indigo-200 font-bold' : 'text-zinc-500'
+                      className={`flex-1 text-center text-[11px] leading-5 tabular-nums truncate ${
+                        idx === activeIdx ? 'text-indigo-200 font-bold' : 'text-zinc-500'
                       }`}
                     >
-                      {show ? b.label : '\u00A0'}
+                      {b.label}
                     </div>
-                  );
-                })}
-              </div>
+                  ))
+                : [0, 0.25, 0.5, 0.75, 1].map((frac, i) => {
+                    const idx = Math.min(
+                      bucketStacks.length - 1,
+                      Math.round(frac * (bucketStacks.length - 1))
+                    );
+                    const b = bucketStacks[idx];
+                    return (
+                      <span
+                        key={i}
+                        className={`text-[11px] leading-5 tabular-nums ${
+                          idx === activeIdx ? 'text-indigo-200 font-bold' : 'text-zinc-500'
+                        }`}
+                      >
+                        {b?.label || ''}
+                      </span>
+                    );
+                  })}
             </div>
           </div>
         ) : (

@@ -236,7 +236,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div>
               <div className="text-sm font-bold text-zinc-100">Обновления (GitHub Releases)</div>
               <div className="text-xs text-zinc-400">
-                Текущая версия: v{updateInfo?.currentVersion || '1.0.3'}
+                Текущая версия: v{updateInfo?.currentVersion || '1.0.4'}
               </div>
             </div>
           </div>
@@ -298,7 +298,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       <div className="text-center text-xs text-zinc-500 pt-1">
-        ChronoLens Android v{updateInfo?.currentVersion || '1.0.3'} · Device ID:{' '}
+        ChronoLens Android v{updateInfo?.currentVersion || '1.0.4'} · Device ID:{' '}
         <span className="font-mono">{settings.deviceId}</span>
       </div>
     </div>

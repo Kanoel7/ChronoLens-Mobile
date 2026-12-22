@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { BarChart3, Clock, LayoutGrid, RefreshCw, Sparkles } from 'lucide-react';
+import { BarChart3, Clock, LayoutGrid, Menu, Sparkles } from 'lucide-react';
 import { MobileTab } from '../types/chronolens';
 import { hapticTap } from '../services/nativeBridge';
 
@@ -14,7 +14,7 @@ const ITEMS: Array<{ id: MobileTab; label: string; icon: React.ReactNode }> = [
   { id: 'timeline', label: 'Timeline', icon: <Clock className="w-5 h-5" /> },
   { id: 'stats', label: 'Stats', icon: <BarChart3 className="w-5 h-5" /> },
   { id: 'insights', label: 'Insights', icon: <Sparkles className="w-5 h-5" /> },
-  { id: 'sync', label: 'Sync', icon: <RefreshCw className="w-5 h-5" /> },
+  { id: 'sync', label: 'Меню', icon: <Menu className="w-5 h-5" /> },
 ];
 
 export const BottomDock: React.FC<BottomDockProps> = ({ activeTab, onChangeTab }) => {

@@ -18,7 +18,7 @@ import {
 } from '../src/services/syncProtocol';
 import { createSyntheticDemoData } from '../src/services/nativeBridge';
 import { compareSemver } from '../src/services/updateService';
-import { formatDateStr, shiftDateStr } from '../src/lib/format';
+import { formatDateStr, resolveAppBrandColor, shiftDateStr } from '../src/lib/format';
 
 describe('ChronoLens Mobile Analytics & Sync Engine', () => {
   const demo = createSyntheticDemoData('android-test01');
@@ -205,5 +205,19 @@ describe('ChronoLens Mobile Analytics & Sync Engine', () => {
     );
     expect(merged).toHaveLength(1);
     expect(merged[0].endTs - merged[0].startTs).toBe(120_000);
+  });
+
+  it('assigns iconic brand colors (YouTube red, Telegram blue) and computes Deep Work vs Leisure %', () => {
+    expect(resolveAppBrandColor('YouTube', 'com.google.android.youtube', '#fbbf24')).toBe('#ef4444');
+    expect(resolveAppBrandColor('Telegram', 'org.telegram.messenger', '#fbbf24')).toBe('#38bdf8');
+
+    const allDay = computeDayTimeline(today, demo.activities, demo.tags, 'all', demo.devices, 'tag');
+    expect(allDay.deepWorkPct).toBeGreaterThan(30);
+    expect(allDay.leisurePct).toBeGreaterThan(15);
+    expect(allDay.deepWorkPct + allDay.leisurePct).toBeLessThanOrEqual(100);
+
+    const ins = computeInsights(30, 'tag', demo.activities, demo.tags, 'all', demo.devices);
+    expect(ins.avgDeepWorkPct).toBeGreaterThan(30);
+    expect(ins.avgDeepWorkPct).toBeLessThanOrEqual(100);
   });
 });

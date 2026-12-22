@@ -19,7 +19,14 @@ import {
   TagDefinition,
   TagRule,
 } from '../types/chronolens';
-import { formatDateStr, getDayBounds, hashColor, shiftDateStr } from '../lib/format';
+import {
+  classifyActivityFocus,
+  formatDateStr,
+  getDayBounds,
+  hashColor,
+  resolveAppBrandColor,
+  shiftDateStr,
+} from '../lib/format';
 
 export function resolveDevicePlatform(
   deviceId: string,
@@ -145,6 +152,10 @@ export function computeDayTimeline(
     .filter((a) => !isSystemNoiseApp(a))
     .map((a) => ({
       ...a,
+      color:
+        a.track === 'app'
+          ? resolveAppBrandColor(a.name, a.processName, a.color)
+          : a.color || tagColorMap.get(a.name) || hashColor(a.name),
       devicePlatform: resolveDevicePlatform(a.deviceId, devices, a.devicePlatform),
     }));
 
@@ -269,6 +280,26 @@ export function computeDayTimeline(
     });
   }
 
+  // Deep Work vs Leisure/Distraction calculation for Today
+  const focusSource = tagBlocks.length > 0 ? tagBlocks : mergeNearbyIntervals(apps, 120_000);
+  let deepWorkSec = 0;
+  let leisureSec = 0;
+  for (const item of focusSource) {
+    const durSec = Math.max(0, (item.endTs - item.startTs) / 1000);
+    const kind = classifyActivityFocus(item.name, item.processName, item.track);
+    if (kind === 'leisure') {
+      leisureSec += durSec;
+    } else if (kind === 'focus' && (item.track === 'tag' ? durSec >= 15 * 60 : durSec >= 10 * 60)) {
+      deepWorkSec += durSec;
+    }
+  }
+  const denomSec = Math.max(totalActiveSec, deepWorkSec + leisureSec, 1);
+  const deepWorkPct = totalActiveSec > 0 ? Math.min(100, Math.round((deepWorkSec / denomSec) * 100)) : 0;
+  const leisurePct =
+    totalActiveSec > 0
+      ? Math.min(100 - deepWorkPct, Math.round((leisureSec / denomSec) * 100))
+      : 0;
+
   return {
     date,
     dayStartTs,
@@ -280,6 +311,10 @@ export function computeDayTimeline(
     totalActiveSec,
     totalAwaySec,
     totalTaggedSec,
+    deepWorkSec: Math.round(deepWorkSec),
+    deepWorkPct,
+    leisureSec: Math.round(leisureSec),
+    leisurePct,
     pcActiveSec,
     mobileActiveSec,
     contextSwitches,
@@ -354,16 +389,26 @@ export function computeStatistics(
   );
 
   // Fallback to apps if user selected 'tag' but has 0 tag blocks in range
-  const effectiveItems =
+  const effectiveItems = (
     relevant.length > 0 || track === 'app'
       ? relevant
       : clipToRange(
           allActivities.filter(
-            (a) => a.track === 'app' && matchesDeviceFilter(a, deviceFilter, devices)
+            (a) =>
+              a.track === 'app' &&
+              !isSystemNoiseApp(a) &&
+              matchesDeviceFilter(a, deviceFilter, devices)
           ),
           rangeStart,
           rangeEnd
-        );
+        )
+  ).map((a) => ({
+    ...a,
+    color:
+      a.track === 'app'
+        ? resolveAppBrandColor(a.name, a.processName, a.color)
+        : a.color || tagColorMap.get(a.name) || hashColor(a.name),
+  }));
 
   const seriesMap = new Map<string, { color: string; values: number[]; total: number }>();
 
@@ -443,7 +488,13 @@ export function computeInsights(
     ),
     rangeStart,
     rangeEnd
-  );
+  ).map((a) => ({
+    ...a,
+    color:
+      a.track === 'app'
+        ? resolveAppBrandColor(a.name, a.processName, a.color)
+        : a.color || tagColorMap.get(a.name) || hashColor(a.name),
+  }));
 
   const apps = filtered.filter((a) => a.track === 'app');
   const tagBlocks = filtered.filter((a) => a.track === 'tag');
@@ -458,12 +509,13 @@ export function computeInsights(
   const dayDeepMs = new Map<string, number>();
   const daySwitches = new Map<string, number>();
 
-  // Merge brief <2m interruptions per app when measuring continuous focus blocks
+  // Deep Work = continuous focused (non-leisure) sessions >= 20 min (or productive tag blocks >= 20 min)
   const mergedAppsForFocus = mergeNearbyIntervals(apps, 120_000);
   if (effectiveSource === 'app') {
     for (const a of mergedAppsForFocus) {
       const dur = Math.max(0, a.endTs - a.startTs);
-      if (dur >= 20 * 60_000) {
+      const kind = classifyActivityFocus(a.name, a.processName, 'app');
+      if (kind === 'focus' && dur >= 15 * 60_000) {
         const dStr = formatDateStr(new Date(a.startTs));
         dayDeepMs.set(dStr, (dayDeepMs.get(dStr) || 0) + dur);
       }
@@ -489,7 +541,8 @@ export function computeInsights(
     activeDaysSet.add(dStr);
     const dur = Math.max(0, t.endTs - t.startTs);
     dayTaggedMs.set(dStr, (dayTaggedMs.get(dStr) || 0) + dur);
-    if (dur >= 25 * 60_000) {
+    const kind = classifyActivityFocus(t.name, null, 'tag');
+    if (kind === 'focus' && dur >= 20 * 60_000) {
       dayDeepMs.set(dStr, (dayDeepMs.get(dStr) || 0) + dur);
     }
   }
@@ -612,6 +665,8 @@ export function computeInsights(
   const totalActiveHours = Math.round((totalActiveMs / 3_600_000) * 10) / 10;
   const avgDailyActiveHours = Math.round((totalActiveHours / activeDayCount) * 10) / 10;
   const avgDeepWorkHours = Math.round((totalDeepMs / 3_600_000 / activeDayCount) * 10) / 10;
+  const avgDeepWorkPct =
+    totalActiveMs > 0 ? Math.min(100, Math.round((totalDeepMs / totalActiveMs) * 100)) : 0;
   const avgSwitchesPerHour =
     totalActiveHours > 0 ? Math.round((totalSwitches / totalActiveHours) * 10) / 10 : 0;
 
@@ -640,6 +695,7 @@ export function computeInsights(
     totalActiveHours,
     avgDailyActiveHours,
     avgDeepWorkHours,
+    avgDeepWorkPct,
     avgSwitchesPerHour,
     peakFocusHour,
     hourlyProfile,

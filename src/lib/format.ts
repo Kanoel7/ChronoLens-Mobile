@@ -24,6 +24,70 @@ export const DEFAULT_TAG_PRESETS: Array<{ name: string; color: string }> = [
   { name: 'Music', color: '#f472b6' },
 ];
 
+export const BRAND_COLOR_RULES: Array<{ match: RegExp; color: string }> = [
+  { match: /youtube|youtu\.be/i, color: '#ef4444' }, // Red
+  { match: /telegram|t\.me/i, color: '#38bdf8' },    // Telegram Blue
+  { match: /instagram/i, color: '#ec4899' },         // Instagram Pink
+  { match: /whatsapp/i, color: '#22c55e' },          // WhatsApp Green
+  { match: /spotify/i, color: '#1db954' },           // Spotify Green
+  { match: /discord/i, color: '#6366f1' },           // Discord Indigo/Blurple
+  { match: /tiktok/i, color: '#f43f5e' },            // TikTok Rose
+  { match: /netflix/i, color: '#dc2626' },           // Netflix Red
+  { match: /twitch/i, color: '#a855f7' },            // Twitch Purple
+  { match: /reddit/i, color: '#f97316' },            // Reddit Orange
+  { match: /vkontakte|\bvk\b|com\.vkontakte/i, color: '#3b82f6' },
+  { match: /chrome|chromium/i, color: '#f59e0b' },   // Chrome Amber
+  { match: /firefox/i, color: '#fb923c' },           // Firefox Orange
+  { match: /vs code|vscode|code\.exe/i, color: '#3b82f6' },
+  { match: /figma/i, color: '#c084fc' },
+  { match: /github/i, color: '#94a3b8' },
+  { match: /steam/i, color: '#60a5fa' },
+  { match: /gmail|mail/i, color: '#f87171' },
+  { match: /google play|vending/i, color: '#10b981' },
+  { match: /chatgpt|openai/i, color: '#10b981' },
+  { match: /t3 code|chronolens/i, color: '#818cf8' },
+  { match: /unreal/i, color: '#60a5fa' },
+  { match: /threads/i, color: '#a1a1aa' },
+  { match: /twitter|\bx\b/i, color: '#94a3b8' },
+  { match: /телефон|phone|dialer|звонк/i, color: '#22c55e' },
+  { match: /камера|camera/i, color: '#38bdf8' },
+  { match: /галерея|gallery|photos|фото/i, color: '#fbbf24' },
+];
+
+export function resolveAppBrandColor(
+  name: string,
+  processName?: string | null,
+  storedColor?: string | null
+): string {
+  const hay = `${name} ${processName || ''}`;
+  for (const rule of BRAND_COLOR_RULES) {
+    if (rule.match.test(hay)) return rule.color;
+  }
+  return storedColor || hashColor(name);
+}
+
+const LEISURE_PATTERNS =
+  /youtube|tiktok|instagram|threads|telegram|whatsapp|discord|twitch|reddit|netflix|vk|vkontakte|twitter|facebook|snapchat|pinterest|spotify|music|game|steam|entertainment|resting|отдых|развлеч|соцсет|игр|музык/i;
+
+const PRODUCTIVE_TAG_PATTERNS =
+  /coding|vibe|job|work|university|study|unreal|design|research|english|optimizing|focus|deep|учеб|работ|код|проект|дизайн/i;
+
+export function classifyActivityFocus(
+  name: string,
+  processName: string | null | undefined,
+  track: string
+): 'focus' | 'leisure' | 'neutral' {
+  const hay = `${name} ${processName || ''}`;
+  if (track === 'tag' && PRODUCTIVE_TAG_PATTERNS.test(hay)) return 'focus';
+  if (LEISURE_PATTERNS.test(hay)) return 'leisure';
+  if (track === 'tag') return 'focus';
+  // For untagged apps: coding/docs/productivity tools count as focus; everything else neutral
+  if (/code|studio|figma|notion|obsidian|docs|terminal|cursor|t3 code|unreal|blender|unity|anki|duolingo|kindle|book|pdf|word|excel/i.test(hay)) {
+    return 'focus';
+  }
+  return 'neutral';
+}
+
 export function hashColor(str: string): string {
   let h = 0;
   for (let i = 0; i < str.length; i++) {

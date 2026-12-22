@@ -47,6 +47,7 @@ import { TimelineView } from './components/TimelineView';
 import { StatisticsView, StatsPresetId } from './components/StatisticsView';
 import { InsightsView } from './components/InsightsView';
 import { SyncMoreView } from './components/SyncMoreView';
+import { SyncSetupView } from './components/SyncSetupView';
 import { TagsView } from './components/TagsView';
 import { SearchView } from './components/SearchView';
 import { SettingsView } from './components/SettingsView';
@@ -81,7 +82,7 @@ function computeStatsRange(preset: StatsPresetId): {
 export default function App() {
   const [settings, setSettings] = useState<MobileSettings>(() => loadSettings());
   const [tab, setTab] = useState<MobileTab>('today');
-  const [subView, setSubView] = useState<'tags' | 'search' | 'settings' | null>(null);
+  const [subView, setSubView] = useState<'sync-setup' | 'tags' | 'search' | 'settings' | null>(null);
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('android');
 
   const [date, setDate] = useState<string>(() => formatDateStr(new Date()));
@@ -176,6 +177,9 @@ export default function App() {
       CapApp.addListener('appStateChange', ({ isActive }) => {
         if (isActive) {
           refreshData(loadSettings());
+          if (shouldAutoCheckUpdates()) {
+            void handleCheckUpdates(false);
+          }
         }
       }).then((h) => {
         listener = h;
@@ -374,13 +378,15 @@ export default function App() {
   };
 
   const subTitle =
-    subView === 'tags'
-      ? 'Теги и авто-правила'
-      : subView === 'search'
-        ? 'Поиск по истории'
-        : subView === 'settings'
-          ? 'Настройки'
-          : null;
+    subView === 'sync-setup'
+      ? 'Синхронизация'
+      : subView === 'tags'
+        ? 'Теги и авто-правила'
+        : subView === 'search'
+          ? 'Поиск по истории'
+          : subView === 'settings'
+            ? 'Настройки'
+            : null;
 
   const syncConnected =
     settings.googleDrive.connected ||
@@ -395,8 +401,8 @@ export default function App() {
         syncing={syncing}
         syncConnected={syncConnected}
         onTapSyncPill={() => {
-          setSubView(null);
           setTab('sync');
+          setSubView('sync-setup');
         }}
         updateVersion={updateInfo?.updateAvailable ? updateInfo.latestVersion : null}
         onTapUpdatePill={() => setUpdateSheetOpen(true)}
@@ -412,7 +418,24 @@ export default function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           >
-              {subView === 'tags' ? (
+              {subView === 'sync-setup' ? (
+                <SyncSetupView
+                  settings={settings}
+                  syncing={syncing}
+                  lastSyncResult={lastSyncResult}
+                  onUpdateSettings={updateSettings}
+                  onSignInGoogleDrive={handleSignInDrive}
+                  onDisconnectGoogleDrive={() => {
+                    saveGoogleTokens(null);
+                    updateSettings({
+                      ...settings,
+                      googleDrive: { ...settings.googleDrive, connected: false, email: null },
+                    });
+                  }}
+                  onSyncGoogleDrive={handleSyncDrive}
+                  onTestAndSyncLan={handleSyncLan}
+                />
+              ) : subView === 'tags' ? (
                 <TagsView
                   tags={tags}
                   rules={rules}
@@ -485,6 +508,8 @@ export default function App() {
                   hourlySource={todayHourlySource}
                   onChangeHourlySource={setTodayHourlySource}
                   permission={permission}
+                  updateInfo={updateInfo}
+                  onOpenUpdateSheet={() => setUpdateSheetOpen(true)}
                   onOpenUsageSettings={() => chronoBridge.openUsageAccessSettings()}
                   onLoadDemo={async () => {
                     await chronoBridge.loadDemoDataForTesting(settings.deviceId);
@@ -557,18 +582,13 @@ export default function App() {
                   settings={settings}
                   devices={devices}
                   syncing={syncing}
-                  lastSyncResult={lastSyncResult}
-                  onUpdateSettings={updateSettings}
-                  onSignInGoogleDrive={handleSignInDrive}
-                  onDisconnectGoogleDrive={() => {
-                    saveGoogleTokens(null);
-                    updateSettings({
-                      ...settings,
-                      googleDrive: { ...settings.googleDrive, connected: false, email: null },
-                    });
+                  updateInfo={updateInfo}
+                  onQuickSync={() => {
+                    if (settings.googleDrive.connected) void handleSyncDrive();
+                    else if (settings.lanSync.hostUrl) void handleSyncLan();
+                    else setSubView('sync-setup');
                   }}
-                  onSyncGoogleDrive={handleSyncDrive}
-                  onTestAndSyncLan={handleSyncLan}
+                  onOpenUpdateSheet={() => setUpdateSheetOpen(true)}
                   onOpenSubView={setSubView}
                 />
               )}

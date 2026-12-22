@@ -134,10 +134,15 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             <span>Deep Work / день</span>
             <Flame className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="text-3xl font-bold text-emerald-300 tabular-nums mt-0.5">
-            {data.avgDeepWorkHours}ч
+          <div className="flex items-baseline gap-2 mt-0.5">
+            <span className="text-3xl font-bold text-emerald-300 tabular-nums">
+              {data.avgDeepWorkHours}ч
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-xs font-bold text-emerald-200 tabular-nums">
+              {data.avgDeepWorkPct}%
+            </span>
           </div>
-          <div className="text-xs text-zinc-400">Сессии фокуса ≥ 20м</div>
+          <div className="text-xs text-zinc-400">В среднем {data.avgDeepWorkPct}% дня в фокусе</div>
         </div>
 
         <div className="glass-panel rounded-2xl p-4 flex flex-col gap-1">

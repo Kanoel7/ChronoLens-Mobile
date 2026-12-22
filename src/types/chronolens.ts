@@ -79,6 +79,10 @@ export interface DayTimelineData {
   totalActiveSec: number;
   totalAwaySec: number;
   totalTaggedSec: number;
+  deepWorkSec: number;
+  deepWorkPct: number;
+  leisureSec: number;
+  leisurePct: number;
   pcActiveSec: number;
   mobileActiveSec: number;
   contextSwitches: number;
@@ -121,6 +125,7 @@ export interface InsightsData {
   totalActiveHours: number;
   avgDailyActiveHours: number;
   avgDeepWorkHours: number;
+  avgDeepWorkPct: number;
   avgSwitchesPerHour: number;
   peakFocusHour: number | null;
   hourlyProfile: HourlyProfileSlot[];

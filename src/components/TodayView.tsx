@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowUpCircle,
   CheckCircle2,
   Database,
+  Flame,
+  HelpCircle,
   Monitor,
   ShieldAlert,
   Smartphone,
   Sparkles,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -15,6 +19,7 @@ import {
   DeviceFilter,
   UsagePermissionStatus,
 } from '../types/chronolens';
+import { MobileUpdateInfo } from '../services/updateService';
 import { formatDuration, formatPrettyDate } from '../lib/format';
 import { hapticTap } from '../services/nativeBridge';
 
@@ -24,6 +29,8 @@ interface TodayViewProps {
   hourlySource: AnalyticsSource;
   onChangeHourlySource: (s: AnalyticsSource) => void;
   permission: UsagePermissionStatus | null;
+  updateInfo: MobileUpdateInfo | null;
+  onOpenUpdateSheet: () => void;
   onOpenUsageSettings: () => void;
   onLoadDemo: () => void;
   aiRunning: boolean;
@@ -41,6 +48,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   hourlySource,
   onChangeHourlySource,
   permission,
+  updateInfo,
+  onOpenUpdateSheet,
   onOpenUsageSettings,
   onLoadDemo,
   aiRunning,
@@ -50,6 +59,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onDiscardAllAi,
 }) => {
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
+  const [dismissedUpdate, setDismissedUpdate] = useState(false);
+  const [showDeepHelp, setShowDeepHelp] = useState(false);
 
   const visibleHours = useMemo(() => {
     const active = timeline.hourlyBuckets.filter((b) => b.totalMinutes > 0);
@@ -114,6 +125,51 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4 pb-28">
+      {/* Prominent 1-tap Update Banner right on the Home Page! */}
+      {updateInfo?.updateAvailable && !dismissedUpdate && (
+        <motion.div
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="glass-card-accent rounded-2xl p-3.5 border-indigo-400/45 flex items-center justify-between gap-2.5"
+        >
+          <button
+            onClick={() => {
+              hapticTap('medium');
+              onOpenUpdateSheet();
+            }}
+            className="flex-1 flex items-center gap-3 text-left min-w-0"
+          >
+            <div className="w-9 h-9 rounded-xl bg-indigo-500/30 border border-indigo-300/40 flex items-center justify-center shrink-0">
+              <ArrowUpCircle className="w-5 h-5 text-indigo-200" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-white truncate">
+                Обновление v{updateInfo.latestVersion}
+              </div>
+              <div className="text-xs text-indigo-200/85 truncate">
+                Нажми, чтобы обновиться в 1 клик
+              </div>
+            </div>
+          </button>
+          <button
+            onClick={() => {
+              hapticTap('medium');
+              onOpenUpdateSheet();
+            }}
+            className="px-3 py-2 rounded-xl bg-indigo-500 text-white text-xs font-bold shrink-0 active:scale-95"
+          >
+            Обновить
+          </button>
+          <button
+            onClick={() => setDismissedUpdate(true)}
+            className="p-1.5 text-zinc-400 hover:text-zinc-200 shrink-0"
+            aria-label="Скрыть"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </motion.div>
+      )}
+
       {/* Android Usage Access Permission Banner */}
       {permission && !permission.granted && (
         <motion.div
@@ -226,6 +282,79 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </span>
           </div>
         </div>
+      </motion.div>
+
+      {/* Today Deep Work vs Distractions (%) Gauge */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, delay: 0.03 }}
+        className="glass-card rounded-2xl p-4 flex flex-col gap-2.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Flame className="w-4 h-4 text-emerald-400" />
+            <span className="text-[15px] font-semibold text-zinc-100">Фокус vs Отвлечения</span>
+          </div>
+          <button
+            onClick={() => {
+              hapticTap('light');
+              setShowDeepHelp((v) => !v);
+            }}
+            className="text-zinc-400 hover:text-zinc-200 p-1"
+            title="Как считается Deep Work?"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl bg-emerald-500/12 border border-emerald-400/25 px-3 py-2.5">
+            <div className="text-xs text-emerald-200/80">Deep Work</div>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-2xl font-bold text-emerald-300 tabular-nums">
+                {timeline.deepWorkPct}%
+              </span>
+              <span className="text-xs text-emerald-200/80 tabular-nums">
+                {formatDuration(timeline.deepWorkSec)}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-rose-500/12 border border-rose-400/25 px-3 py-2.5">
+            <div className="text-xs text-rose-200/80">Соцсети / Отдых</div>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-2xl font-bold text-rose-300 tabular-nums">
+                {timeline.leisurePct}%
+              </span>
+              <span className="text-xs text-rose-200/80 tabular-nums">
+                {formatDuration(timeline.leisureSec)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="w-full h-2.5 rounded-full bg-white/[0.06] overflow-hidden flex">
+          {timeline.deepWorkPct > 0 && (
+            <div
+              style={{ width: `${timeline.deepWorkPct}%` }}
+              className="h-full bg-gradient-to-r from-emerald-500 to-teal-300"
+            />
+          )}
+          {timeline.leisurePct > 0 && (
+            <div
+              style={{ width: `${timeline.leisurePct}%` }}
+              className="h-full bg-gradient-to-r from-rose-500 to-amber-400"
+            />
+          )}
+        </div>
+
+        {showDeepHelp && (
+          <div className="text-xs text-zinc-400 bg-white/[0.04] rounded-xl p-2.5 border border-white/[0.06] leading-relaxed">
+            <strong>Deep Work</strong> — непрерывные сессии фокуса (≥ 15м в рабочих/учебных тегах или рабочих приложениях).
+            <strong> Соцсети / Отдых</strong> — YouTube, TikTok, Instagram, Telegram, игры и теги отдыха. Остальное время — нейтральное (настройки, звонки, мелкие утилиты).
+          </div>
+        )}
       </motion.div>
 
       {/* AI feedback / confirm unreviewed blocks */}

@@ -6,6 +6,11 @@ import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Process;
 
@@ -77,6 +82,95 @@ public class ChronoUsageHarvester {
         return SOFT_PALETTE[idx];
     }
 
+    private static String resolveBrandColor(String appName, String pkg) {
+        String hay = ((appName != null ? appName : "") + " " + (pkg != null ? pkg : "")).toLowerCase();
+        if (hay.contains("youtube")) return "#ef4444";
+        if (hay.contains("telegram")) return "#38bdf8";
+        if (hay.contains("instagram")) return "#ec4899";
+        if (hay.contains("whatsapp")) return "#22c55e";
+        if (hay.contains("spotify")) return "#1db954";
+        if (hay.contains("discord")) return "#6366f1";
+        if (hay.contains("tiktok") || hay.contains("musically")) return "#f43f5e";
+        if (hay.contains("netflix")) return "#dc2626";
+        if (hay.contains("twitch")) return "#a855f7";
+        if (hay.contains("reddit")) return "#f97316";
+        if (hay.contains("chrome")) return "#f59e0b";
+        if (hay.contains("firefox")) return "#fb923c";
+        if (hay.contains("gmail")) return "#f87171";
+        if (hay.contains("vending") || hay.contains("google play")) return "#10b981";
+        if (hay.contains("openai") || hay.contains("chatgpt")) return "#10b981";
+        if (hay.contains("t3 code") || hay.contains("chronolens")) return "#818cf8";
+        return null;
+    }
+
+    /**
+     * Automatically samples the installed app's launcher icon to extract its dominant vibrant color.
+     */
+    private static String extractIconDominantColor(PackageManager pm, Map<String, String> colorCache, String pkg, String appName) {
+        if (colorCache.containsKey(pkg)) return colorCache.get(pkg);
+        String brand = resolveBrandColor(appName, pkg);
+        if (brand != null) {
+            colorCache.put(pkg, brand);
+            return brand;
+        }
+        try {
+            Drawable drawable = pm.getApplicationIcon(pkg);
+            Bitmap bmp;
+            if (drawable instanceof BitmapDrawable && ((BitmapDrawable) drawable).getBitmap() != null) {
+                bmp = Bitmap.createScaledBitmap(((BitmapDrawable) drawable).getBitmap(), 24, 24, true);
+            } else {
+                bmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bmp);
+                drawable.setBounds(0, 0, 24, 24);
+                drawable.draw(canvas);
+            }
+
+            // Bucket hues (12 hue buckets of 30 deg) weighted by saturation & brightness
+            float[] bucketWeight = new float[12];
+            float[] bucketHueSum = new float[12];
+            float[] bucketSatSum = new float[12];
+            float[] hsv = new float[3];
+
+            for (int y = 0; y < bmp.getHeight(); y++) {
+                for (int x = 0; x < bmp.getWidth(); x++) {
+                    int px = bmp.getPixel(x, y);
+                    if (Color.alpha(px) < 150) continue;
+                    Color.colorToHSV(px, hsv);
+                    float s = hsv[1];
+                    float v = hsv[2];
+                    // Skip near-white, near-black, and flat grays
+                    if (s < 0.25f || v < 0.2f || (s < 0.15f && v > 0.85f)) continue;
+                    int b = ((int) (hsv[0] / 30f)) % 12;
+                    float w = s * v;
+                    bucketWeight[b] += w;
+                    bucketHueSum[b] += hsv[0] * w;
+                    bucketSatSum[b] += s * w;
+                }
+            }
+
+            int best = -1;
+            float bestW = 0f;
+            for (int i = 0; i < 12; i++) {
+                if (bucketWeight[i] > bestW) {
+                    bestW = bucketWeight[i];
+                    best = i;
+                }
+            }
+            if (best >= 0 && bestW > 2.0f) {
+                float avgHue = bucketHueSum[best] / bestW;
+                float avgSat = Math.min(0.82f, Math.max(0.55f, bucketSatSum[best] / bestW));
+                int outColor = Color.HSVToColor(new float[]{avgHue, avgSat, 0.92f});
+                String hex = String.format("#%06x", (0xFFFFFF & outColor));
+                colorCache.put(pkg, hex);
+                return hex;
+            }
+        } catch (Exception ignored) {
+        }
+        String fallback = hashColor(appName);
+        colorCache.put(pkg, fallback);
+        return fallback;
+    }
+
     private static String resolveAppName(PackageManager pm, Map<String, String> cache, String pkg) {
         if (cache.containsKey(pkg)) return cache.get(pkg);
         String label = pkg;
@@ -124,6 +218,7 @@ public class ChronoUsageHarvester {
 
         PackageManager pm = ctx.getPackageManager();
         Map<String, String> labelCache = new HashMap<>();
+        Map<String, String> colorCache = new HashMap<>();
 
         String currentPkg = null;
         long currentStart = 0L;
@@ -149,7 +244,7 @@ public class ChronoUsageHarvester {
             if (isResume && pkg != null) {
                 // Close previous app interval if switching apps
                 if (currentPkg != null && !currentPkg.equals(pkg) && ts > currentStart) {
-                    emitInterval(res.intervals, deviceId, currentPkg, currentStart, ts, minDurMs, ignoreSystemUi, pm, labelCache);
+                    emitInterval(res.intervals, deviceId, currentPkg, currentStart, ts, minDurMs, ignoreSystemUi, pm, labelCache, colorCache);
                     currentPkg = pkg;
                     currentStart = ts;
                 } else if (currentPkg == null) {
@@ -158,7 +253,7 @@ public class ChronoUsageHarvester {
                 }
             } else if ((isPause && pkg != null && pkg.equals(currentPkg)) || isScreenOff) {
                 if (currentPkg != null && ts > currentStart) {
-                    emitInterval(res.intervals, deviceId, currentPkg, currentStart, ts, minDurMs, ignoreSystemUi, pm, labelCache);
+                    emitInterval(res.intervals, deviceId, currentPkg, currentStart, ts, minDurMs, ignoreSystemUi, pm, labelCache, colorCache);
                 }
                 currentPkg = null;
                 currentStart = 0L;
@@ -167,7 +262,7 @@ public class ChronoUsageHarvester {
 
         // Flush currently open foreground app up to now (capped at 2 hours to avoid stale sessions)
         if (currentPkg != null && now > currentStart && (now - currentStart) < 2L * 3_600_000L) {
-            emitInterval(res.intervals, deviceId, currentPkg, currentStart, now, minDurMs, ignoreSystemUi, pm, labelCache);
+            emitInterval(res.intervals, deviceId, currentPkg, currentStart, now, minDurMs, ignoreSystemUi, pm, labelCache, colorCache);
         }
 
         return res;
@@ -182,7 +277,8 @@ public class ChronoUsageHarvester {
         long minDurMs,
         boolean ignoreSystemUi,
         PackageManager pm,
-        Map<String, String> labelCache
+        Map<String, String> labelCache,
+        Map<String, String> colorCache
     ) {
         long dur = endTs - startTs;
         if (dur < minDurMs) return;
@@ -191,7 +287,7 @@ public class ChronoUsageHarvester {
         if (ignoreSystemUi && isLauncherOrSystemNoise(pkg)) return;
 
         String appName = resolveAppName(pm, labelCache, pkg);
-        String color = hashColor(appName);
+        String color = extractIconDominantColor(pm, colorCache, pkg, appName);
 
         try {
             // App track interval
