@@ -65,9 +65,23 @@ interface ChronoNetNative {
   }): Promise<{ ok: boolean; code?: string; state?: string; error?: string }>;
 }
 
+interface ChronoGoogleAuthNative {
+  isAvailable(): Promise<{ available: boolean; statusCode: number }>;
+  authorizeDrive(opts: { interactive: boolean }): Promise<{
+    ok: boolean;
+    accessToken?: string;
+    cancelled?: boolean;
+    unavailable?: boolean;
+    needsInteractive?: boolean;
+    error?: string;
+  }>;
+  clearCachedToken(opts: { accessToken: string }): Promise<void>;
+}
+
 const ChronoUsage = registerPlugin<ChronoUsageNative>('ChronoUsage');
 const ChronoDb = registerPlugin<ChronoDbNative>('ChronoDb');
 const ChronoNet = registerPlugin<ChronoNetNative>('ChronoNet');
+const ChronoGoogleAuth = registerPlugin<ChronoGoogleAuthNative>('ChronoGoogleAuth');
 
 export const isNativeAndroid = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -116,6 +130,39 @@ export async function startLoopbackOAuth(opts: {
     ok: false,
     error: 'OAuth через системный браузер доступен на реальном Android-устройстве.',
   };
+}
+
+export async function isNativeGoogleAuthAvailable(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await ChronoGoogleAuth.isAvailable();
+    return Boolean(res.available);
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeGoogleDriveAuthorize(interactive: boolean): Promise<{
+  ok: boolean;
+  accessToken?: string;
+  cancelled?: boolean;
+  unavailable?: boolean;
+  needsInteractive?: boolean;
+  error?: string;
+}> {
+  if (!isNativeAndroid()) {
+    return { ok: false, unavailable: true, error: 'Доступно на Android.' };
+  }
+  return ChronoGoogleAuth.authorizeDrive({ interactive });
+}
+
+export async function nativeGoogleDriveClearToken(accessToken: string): Promise<void> {
+  if (!isNativeAndroid() || !accessToken) return;
+  try {
+    await ChronoGoogleAuth.clearCachedToken({ accessToken });
+  } catch {
+    // ignore
+  }
 }
 
 // ---- Settings persistence ----

@@ -28,8 +28,8 @@ import {
   saveSettings,
 } from './services/nativeBridge';
 import {
-  saveGoogleTokens,
   signInGoogleDrive,
+  signOutGoogleDrive,
   syncWithGoogleDrive,
 } from './services/googleDriveSync';
 import {
@@ -412,7 +412,7 @@ export default function App() {
                   onUpdateSettings={updateSettings}
                   onSignInGoogleDrive={handleSignInDrive}
                   onDisconnectGoogleDrive={() => {
-                    saveGoogleTokens(null);
+                    void signOutGoogleDrive();
                     updateSettings({
                       ...settings,
                       googleDrive: { ...settings.googleDrive, connected: false, email: null },

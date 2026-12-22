@@ -8,7 +8,13 @@ import {
   TagsRulesBundle,
 } from '../types/chronolens';
 import { loadAiCorrections } from './aiService';
-import { nativeHttp, startLoopbackOAuth } from './nativeBridge';
+import {
+  isNativeGoogleAuthAvailable,
+  nativeGoogleDriveAuthorize,
+  nativeGoogleDriveClearToken,
+  nativeHttp,
+  startLoopbackOAuth,
+} from './nativeBridge';
 import {
   buildDeviceDayBundle,
   buildTagsRulesBundle,
@@ -28,13 +34,23 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file openid email';
 const OAUTH_PORT = 43825;
 const OAUTH_REDIRECT = `http://127.0.0.1:${OAUTH_PORT}/oauth/google`;
 
+// Built-in ChronoLens public OAuth Client ID + stateless Cloudflare Worker token exchange
+// (GOOGLE_CLIENT_SECRET never leaves Cloudflare Secrets; stores zero user data).
+export const BUILTIN_GOOGLE_CLIENT_ID =
+  '270216637869-okrr51tt48hlj0o891cb7lqu61d23p13.apps.googleusercontent.com';
+export const BUILTIN_OAUTH_PROXY_URL =
+  'https://chronolens-oauth.nhvwjfjbx.workers.dev/oauth/google/token';
+
 const TOKEN_STORAGE_KEY = 'chronolens_gdrive_tokens_v1';
+
+export type GoogleAuthMode = 'native-android' | 'builtin-proxy' | 'custom-byok';
 
 export interface StoredGoogleTokens {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number;
   email: string | null;
+  authMode?: GoogleAuthMode;
 }
 
 export function loadGoogleTokens(): StoredGoogleTokens | null {
@@ -53,6 +69,14 @@ export function saveGoogleTokens(tokens: StoredGoogleTokens | null): void {
   } else {
     localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
   }
+}
+
+export async function signOutGoogleDrive(): Promise<void> {
+  const existing = loadGoogleTokens();
+  if (existing?.authMode === 'native-android' && existing.accessToken) {
+    await nativeGoogleDriveClearToken(existing.accessToken);
+  }
+  saveGoogleTokens(null);
 }
 
 function randomBase64Url(bytes = 32): string {
@@ -99,18 +123,58 @@ export function parseGoogleCredentialsJson(raw: string): {
   return null;
 }
 
-export async function signInGoogleDrive(
-  clientId: string,
-  clientSecret = ''
-): Promise<{ ok: boolean; email?: string | null; error?: string }> {
-  const trimmedId = clientId.trim();
-  const trimmedSecret = clientSecret.trim();
-  if (!trimmedId) {
-    return {
-      ok: false,
-      error: 'Укажи Google OAuth Client ID (Desktop app) в настройках Google Drive Sync.',
-    };
+async function fetchGoogleEmail(accessToken: string): Promise<string | null> {
+  try {
+    const uRes = await nativeHttp({
+      url: GOOGLE_USERINFO_URL,
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (uRes.status >= 200 && uRes.status < 300) {
+      const uJson = JSON.parse(uRes.body) as { email?: string };
+      return uJson.email ?? null;
+    }
+  } catch {
+    // optional
   }
+  return null;
+}
+
+/**
+ * 1-tap Google Drive Sign-In:
+ * 1. If user explicitly set a custom OAuth Client ID (Advanced BYOK), uses it directly.
+ * 2. On Android with Google Play Services, tries native 1-tap AuthorizationClient first (no browser!).
+ * 3. Falls back seamlessly to built-in ChronoLens OAuth via stateless Cloudflare Worker proxy.
+ */
+export async function signInGoogleDrive(
+  customClientId = '',
+  customClientSecret = ''
+): Promise<{ ok: boolean; email?: string | null; error?: string }> {
+  const trimmedCustomId = customClientId.trim();
+  const trimmedCustomSecret = customClientSecret.trim();
+
+  // 1. Native Android 1-tap Google Authorization (when no custom BYOK key is set)
+  if (!trimmedCustomId && (await isNativeGoogleAuthAvailable())) {
+    const nativeRes = await nativeGoogleDriveAuthorize(true);
+    if (nativeRes.ok && nativeRes.accessToken) {
+      const email = await fetchGoogleEmail(nativeRes.accessToken);
+      saveGoogleTokens({
+        accessToken: nativeRes.accessToken,
+        expiresAt: Date.now() + 50 * 60_000, // Play Services silently refreshes anytime
+        email,
+        authMode: 'native-android',
+      });
+      return { ok: true, email };
+    }
+    if (nativeRes.cancelled) {
+      return { ok: false, error: nativeRes.error || 'Вход через Google отменён.' };
+    }
+    // Otherwise (e.g. GMS error / newly registered SHA-1 propagation), fall through cleanly to built-in OAuth proxy!
+  }
+
+  // 2. Browser PKCE OAuth (either built-in ChronoLens Worker proxy or user's custom BYOK key)
+  const useCustom = Boolean(trimmedCustomId);
+  const clientId = useCustom ? trimmedCustomId : BUILTIN_GOOGLE_CLIENT_ID;
 
   try {
     const verifier = randomBase64Url(48);
@@ -118,7 +182,7 @@ export async function signInGoogleDrive(
     const state = randomBase64Url(16);
 
     const params = new URLSearchParams({
-      client_id: trimmedId,
+      client_id: clientId,
       redirect_uri: OAUTH_REDIRECT,
       response_type: 'code',
       scope: DRIVE_SCOPE,
@@ -143,30 +207,44 @@ export async function signInGoogleDrive(
       return { ok: false, error: 'Неверный OAuth state' };
     }
 
-    const tokenParams = new URLSearchParams({
-      client_id: trimmedId,
-      code: callback.code,
-      code_verifier: verifier,
-      grant_type: 'authorization_code',
-      redirect_uri: OAUTH_REDIRECT,
-    });
-    if (trimmedSecret) {
-      tokenParams.set('client_secret', trimmedSecret);
+    let tokenRes: { status: number; body: string };
+    if (useCustom) {
+      const tokenParams = new URLSearchParams({
+        client_id: trimmedCustomId,
+        code: callback.code,
+        code_verifier: verifier,
+        grant_type: 'authorization_code',
+        redirect_uri: OAUTH_REDIRECT,
+      });
+      if (trimmedCustomSecret) {
+        tokenParams.set('client_secret', trimmedCustomSecret);
+      }
+      tokenRes = await nativeHttp({
+        url: GOOGLE_TOKEN_URL,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: tokenParams.toString(),
+      });
+    } else {
+      tokenRes = await nativeHttp({
+        url: BUILTIN_OAUTH_PROXY_URL,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code: callback.code,
+          code_verifier: verifier,
+          redirect_uri: OAUTH_REDIRECT,
+        }),
+      });
     }
-
-    const tokenRes = await nativeHttp({
-      url: GOOGLE_TOKEN_URL,
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: tokenParams.toString(),
-    });
 
     if (tokenRes.status < 200 || tokenRes.status >= 300) {
       if (tokenRes.body.includes('client_secret is missing')) {
         return {
           ok: false,
           error:
-            'Google требует Client Secret для Desktop-ключа. Скопируй Client Secret (GOCSPX-...) из Google Cloud Console и вставь в поле ниже.',
+            'Google требует Client Secret для своего Desktop-ключа. Вставь Client Secret (GOCSPX-...) или очисти поля, чтобы использовать встроенный вход.',
         };
       }
       return {
@@ -181,26 +259,13 @@ export async function signInGoogleDrive(
       expires_in?: number;
     };
 
-    let email: string | null = null;
-    try {
-      const uRes = await nativeHttp({
-        url: GOOGLE_USERINFO_URL,
-        method: 'GET',
-        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-      });
-      if (uRes.status >= 200 && uRes.status < 300) {
-        const uJson = JSON.parse(uRes.body) as { email?: string };
-        email = uJson.email ?? null;
-      }
-    } catch {
-      // optional
-    }
-
+    const email = await fetchGoogleEmail(tokenJson.access_token);
     saveGoogleTokens({
       accessToken: tokenJson.access_token,
       refreshToken: tokenJson.refresh_token,
       expiresAt: Date.now() + (tokenJson.expires_in ?? 3500) * 1000,
       email,
+      authMode: useCustom ? 'custom-byok' : 'builtin-proxy',
     });
 
     return { ok: true, email };
@@ -209,31 +274,59 @@ export async function signInGoogleDrive(
   }
 }
 
-async function getValidAccessToken(clientId: string, clientSecret = ''): Promise<string> {
+async function getValidAccessToken(clientId = '', clientSecret = ''): Promise<string> {
   const tokens = loadGoogleTokens();
   if (!tokens) throw new Error('Google Drive не подключён');
   if (Date.now() < tokens.expiresAt - 60_000) {
     return tokens.accessToken;
   }
+
+  // Native Android Google Play Services silent token refresh
+  if (tokens.authMode === 'native-android') {
+    const refreshed = await nativeGoogleDriveAuthorize(false);
+    if (refreshed.ok && refreshed.accessToken) {
+      const updated: StoredGoogleTokens = {
+        ...tokens,
+        accessToken: refreshed.accessToken,
+        expiresAt: Date.now() + 50 * 60_000,
+      };
+      saveGoogleTokens(updated);
+      return updated.accessToken;
+    }
+    throw new Error('Сессия Google истекла — нажми «Войти через Google» снова');
+  }
+
   if (!tokens.refreshToken) {
     throw new Error('Токен Google истёк — войди снова');
   }
 
-  const refreshParams = new URLSearchParams({
-    client_id: clientId.trim(),
-    refresh_token: tokens.refreshToken,
-    grant_type: 'refresh_token',
-  });
-  if (clientSecret.trim()) {
-    refreshParams.set('client_secret', clientSecret.trim());
+  let res: { status: number; body: string };
+  if (tokens.authMode === 'builtin-proxy' || !clientId.trim()) {
+    res = await nativeHttp({
+      url: BUILTIN_OAUTH_PROXY_URL,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refreshToken,
+      }),
+    });
+  } else {
+    const refreshParams = new URLSearchParams({
+      client_id: clientId.trim(),
+      refresh_token: tokens.refreshToken,
+      grant_type: 'refresh_token',
+    });
+    if (clientSecret.trim()) {
+      refreshParams.set('client_secret', clientSecret.trim());
+    }
+    res = await nativeHttp({
+      url: GOOGLE_TOKEN_URL,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: refreshParams.toString(),
+    });
   }
-
-  const res = await nativeHttp({
-    url: GOOGLE_TOKEN_URL,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: refreshParams.toString(),
-  });
 
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`Не удалось обновить Google токен (${res.status})`);

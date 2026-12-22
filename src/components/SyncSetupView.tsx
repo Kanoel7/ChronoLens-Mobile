@@ -7,6 +7,7 @@ import {
   ExternalLink,
   KeyRound,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { MobileSettings, SyncResult } from '../types/chronolens';
 import { formatRelativeSync } from '../lib/format';
@@ -32,8 +33,10 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
   onDisconnectGoogleDrive,
   onSyncGoogleDrive,
 }) => {
-  const [showGoogleGuide, setShowGoogleGuide] = useState(!settings.googleDrive.clientId);
+  const [showAdvanced, setShowAdvanced] = useState(Boolean(settings.googleDrive.clientId));
   const [jsonHint, setJsonHint] = useState<string | null>(null);
+
+  const usingCustomKey = Boolean(settings.googleDrive.clientId.trim());
 
   const handleClientIdChange = (val: string) => {
     const parsed = parseGoogleCredentialsJson(val);
@@ -73,15 +76,15 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
         </div>
       )}
 
-      {/* Google Drive Cloud Sync (24/7) */}
-      <div className="glass-card-accent rounded-2xl p-4 flex flex-col gap-3.5">
+      {/* Main 1-Click Google Drive Cloud Sync Card */}
+      <div className="glass-card-accent rounded-2xl p-5 flex flex-col gap-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-500/25 border border-indigo-400/35 flex items-center justify-center shrink-0">
-              <Cloud className="w-5 h-5 text-indigo-200" />
+            <div className="w-12 h-12 rounded-2xl bg-indigo-500/25 border border-indigo-400/35 flex items-center justify-center shrink-0">
+              <Cloud className="w-6 h-6 text-indigo-200" />
             </div>
             <div>
-              <div className="text-[15px] font-bold text-white">Google Drive Sync</div>
+              <div className="text-base font-bold text-white">Google Drive Sync</div>
               <div className="text-xs text-zinc-300 mt-0.5">
                 {settings.googleDrive.connected
                   ? settings.googleDrive.email || 'Подключено'
@@ -132,98 +135,128 @@ export const SyncSetupView: React.FC<SyncSetupViewProps> = ({
           </>
         ) : (
           <div className="flex flex-col gap-3">
-            {/* Collapsible mini-tutorial */}
-            <button
-              onClick={() => setShowGoogleGuide((v) => !v)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/[0.1] flex items-center justify-between text-xs font-semibold text-indigo-100"
-            >
-              <span>Где взять Client ID и Client Secret? (2 мин)</span>
-              {showGoogleGuide ? (
-                <ChevronUp className="w-4 h-4 shrink-0" />
-              ) : (
-                <ChevronDown className="w-4 h-4 shrink-0" />
-              )}
-            </button>
-
-            {showGoogleGuide && (
-              <div className="rounded-xl bg-black/35 border border-white/[0.09] p-3.5 text-xs text-zinc-200 space-y-2 leading-relaxed">
-                <p className="text-zinc-400">
-                  Это бесплатный личный ключ для твоего Google Диска (не Google Authenticator). Один и тот же ключ работает сразу и на телефоне, и на ПК:
-                </p>
-                <ol className="space-y-1.5 list-decimal list-inside">
-                  <li>Открой <strong>Google Cloud Console</strong> и создай проект (например, <span className="font-mono">ChronoLens</span>).</li>
-                  <li>В <strong>APIs &amp; Services → Library</strong> найди <strong>Google Drive API</strong> и нажми <strong>Enable</strong>.</li>
-                  <li>В <strong>OAuth consent screen</strong> выбери <strong>External</strong> и добавь свой Gmail в <strong>Test users</strong>.</li>
-                  <li>В <strong>Credentials → Create Credentials → OAuth client ID</strong> выбери тип <strong>Desktop app</strong>.</li>
-                  <li>Скопируй <strong>Client ID</strong> и <strong>Client Secret</strong> (или просто вставь содержимое скачанного JSON в первое поле).</li>
-                </ol>
-                <a
-                  href="https://console.cloud.google.com/apis/credentials"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-500/25 border border-indigo-400/35 text-indigo-100 font-semibold"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Открыть Google Cloud Console
-                </a>
-              </div>
-            )}
-
-            <label className="flex flex-col gap-1.5 text-xs text-zinc-200">
-              <span>Google OAuth Client ID (или вставь весь JSON)</span>
-              <input
-                type="text"
-                value={settings.googleDrive.clientId}
-                onChange={(e) => handleClientIdChange(e.target.value)}
-                placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.12] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs text-zinc-200">
-              <span className="flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-indigo-300" />
-                Google Client Secret (для Desktop app ключа)
-              </span>
-              <input
-                type="password"
-                value={settings.googleDrive.clientSecret}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    ...settings,
-                    googleDrive: { ...settings.googleDrive, clientSecret: e.target.value },
-                  })
-                }
-                placeholder="GOCSPX-..."
-                className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.12] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
-              />
-            </label>
-
-            {jsonHint && (
-              <div className="text-xs text-emerald-300 px-1">{jsonHint}</div>
-            )}
+            <p className="text-xs text-zinc-200/90 leading-relaxed">
+              Войди в один и тот же Google-аккаунт на телефоне и на компьютере — ChronoLens
+              автоматически объединит всю статистику, теги и AI-правила через папку{' '}
+              <span className="font-mono text-white">ChronoLens/</span> на твоём Google Диске.
+            </p>
 
             <button
-              disabled={syncing || !settings.googleDrive.clientId.trim()}
+              disabled={syncing}
               onClick={() => {
                 hapticTap('medium');
                 onSignInGoogleDrive();
               }}
-              className="w-full py-3 rounded-xl bg-indigo-500 text-white text-sm font-bold active:scale-[0.98] disabled:opacity-45"
+              className="w-full py-3.5 rounded-xl bg-indigo-500 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 shadow-lg shadow-indigo-500/20"
             >
-              Войти через Google
+              {syncing ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  Подключение...
+                </>
+              ) : (
+                <>
+                  <Cloud className="w-4 h-4" />
+                  Войти через Google
+                </>
+              )}
             </button>
+
+            {usingCustomKey && (
+              <div className="text-[11px] text-amber-200/90 flex items-center justify-between gap-2 px-1">
+                <span>Используется свой OAuth ключ (режим разработчика)</span>
+                <button
+                  onClick={() =>
+                    onUpdateSettings({
+                      ...settings,
+                      googleDrive: { ...settings.googleDrive, clientId: '', clientSecret: '' },
+                    })
+                  }
+                  className="underline text-indigo-200 font-semibold shrink-0"
+                >
+                  Сбросить
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Info note */}
-      <div className="glass-card rounded-2xl p-3.5 text-xs text-zinc-400 leading-relaxed">
-        Все файлы хранятся только в твоём личном Google Диске в папке{' '}
-        <span className="font-mono text-zinc-200">ChronoLens/</span>. Введи те же{' '}
-        <strong className="text-zinc-200">Client ID</strong> и{' '}
-        <strong className="text-zinc-200">Client Secret</strong> в ChronoLens на компьютере, чтобы видеть статистику ПК и телефона вместе.
+      {/* Privacy guarantee card */}
+      <div className="glass-card rounded-2xl p-3.5 flex items-start gap-3 text-xs text-zinc-300 leading-relaxed">
+        <ShieldCheck className="w-4.5 h-4.5 text-emerald-400 shrink-0 mt-0.5" />
+        <div>
+          <strong className="text-zinc-100">Приватность:</strong> доступ ограничен только папкой{' '}
+          <span className="font-mono text-zinc-100">ChronoLens/</span> (<span className="font-mono">drive.file</span>). Приложение не видит и не имеет доступа ни к каким другим твоим файлам на Google Диске.
+        </div>
       </div>
+
+      {/* Optional Advanced BYOK section (hidden by default for normal users!) */}
+      {!settings.googleDrive.connected && (
+        <div className="glass-panel rounded-2xl p-3.5 flex flex-col gap-3">
+          <button
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-semibold text-zinc-400"
+          >
+            <span>Для продвинутых: использовать свой OAuth ключ</span>
+            {showAdvanced ? (
+              <ChevronUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            )}
+          </button>
+
+          {showAdvanced && (
+            <div className="flex flex-col gap-2.5 pt-1">
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Обычным пользователям эти поля заполнять <strong>не нужно</strong> — просто оставь их пустыми и нажми «Войти через Google» выше.
+              </p>
+
+              <label className="flex flex-col gap-1 text-xs text-zinc-300">
+                <span>Custom Client ID (или вставь JSON)</span>
+                <input
+                  type="text"
+                  value={settings.googleDrive.clientId}
+                  onChange={(e) => handleClientIdChange(e.target.value)}
+                  placeholder="Оставь пустым для стандартного входа"
+                  className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.1] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs text-zinc-300">
+                <span className="flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-indigo-300" />
+                  Custom Client Secret
+                </span>
+                <input
+                  type="password"
+                  value={settings.googleDrive.clientSecret}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      ...settings,
+                      googleDrive: { ...settings.googleDrive, clientSecret: e.target.value },
+                    })
+                  }
+                  placeholder="GOCSPX-..."
+                  className="px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/[0.1] text-xs text-zinc-100 outline-none focus:border-indigo-400 font-mono"
+                />
+              </label>
+
+              {jsonHint && <div className="text-xs text-emerald-300">{jsonHint}</div>}
+
+              <a
+                href="https://console.cloud.google.com/apis/credentials"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs text-indigo-300 font-medium pt-0.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Google Cloud Console
+              </a>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };
